@@ -9,15 +9,16 @@ import pytest
 
 from config.settings import Settings
 from storage.base import AbstractMemoryStore
-from storage.models import MemoryFact
+from storage.models import MemoryFact, MemorySearchResult
 from storage.qdrant import QdrantMemoryStore
 
 
 class FakeMemoryStore(AbstractMemoryStore):
     """In-memory implementation of AbstractMemoryStore for testing."""
 
-    def __init__(self) -> None:
+    def __init__(self, scores: dict[str, float] | None = None) -> None:
         self._facts: dict[str, MemoryFact] = {}
+        self.scores: dict[str, float] = scores or {}
 
     async def upsert(self, fact: MemoryFact) -> None:
         """Store or overwrite a fact by its id."""
@@ -38,6 +39,28 @@ class FakeMemoryStore(AbstractMemoryStore):
         if session_id is not None:
             facts = [f for f in facts if f.session_id == session_id]
         return facts[:top_k]
+
+    async def search_scored(
+        self,
+        user_id: str,
+        query_embedding: list[float],
+        top_k: int = 10,
+        speaker: str | None = None,
+        session_id: str | None = None,
+    ) -> list[MemorySearchResult]:
+        """Return search results with their configured test similarity scores."""
+        facts = await self.search(
+            user_id=user_id,
+            query_embedding=query_embedding,
+            top_k=top_k,
+            speaker=speaker,
+            session_id=session_id,
+        )
+        return [
+            MemorySearchResult(fact=f, score=self.scores.get(f.id, 1.0))
+            for f in facts
+        ]
+
 
     async def get(self, memory_id: str, user_id: str) -> MemoryFact | None:
         """Retrieve a fact by id if it belongs to the given user."""
@@ -247,5 +270,26 @@ async def test_list_filters_by_speaker_and_session_id(
     res_both = await store.list(user_id="u1", speaker="Alice", session_id="s1")
     assert len(res_both) == 1
     assert res_both[0].content == "f1"
+
+
+async def test_search_scored_returns_actual_configured_scores() -> None:
+    """Verify search_scored returns the exact configured similarity scores rather than fake constant 1.0."""
+    fact_a = _make_fact(user_id="u1", content="fact A")
+    fact_b = _make_fact(user_id="u1", content="fact B")
+    custom_scores = {fact_a.id: 0.85, fact_b.id: 0.42}
+    store_with_scores = FakeMemoryStore(scores=custom_scores)
+
+    await store_with_scores.upsert(fact_a)
+    await store_with_scores.upsert(fact_b)
+
+    scored_results = await store_with_scores.search_scored(
+        user_id="u1", query_embedding=[0.1, 0.2]
+    )
+
+    assert len(scored_results) == 2
+    scored_map = {res.fact.id: res.score for res in scored_results}
+    assert scored_map[fact_a.id] == pytest.approx(0.85)
+    assert scored_map[fact_b.id] == pytest.approx(0.42)
+
 
 

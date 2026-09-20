@@ -5,7 +5,7 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 
 
-from storage.models import MemoryFact
+from storage.models import MemoryFact, MemorySearchResult
 
 
 class AbstractMemoryStore(ABC):
@@ -32,6 +32,19 @@ class AbstractMemoryStore(ABC):
         session_id: str | None = None,
     ) -> list[MemoryFact]:
         """Return the top-k most similar facts for a user by embedding similarity, optionally filtered by speaker or session_id."""
+
+    @abstractmethod
+    async def search_scored(
+        self,
+        user_id: str,
+        query_embedding: list[float],
+        top_k: int = 10,
+        speaker: str | None = None,
+        session_id: str | None = None,
+    ) -> list[MemorySearchResult]:
+        """Return the top-k most similar facts for a user by embedding similarity with similarity scores."""
+
+
 
     @abstractmethod
     async def get(self, memory_id: str, user_id: str) -> MemoryFact | None:

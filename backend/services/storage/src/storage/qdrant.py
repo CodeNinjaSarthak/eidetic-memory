@@ -20,7 +20,7 @@ from qdrant_client.models import (
 )
 
 from storage.base import AbstractMemoryStore
-from storage.models import MemoryFact
+from storage.models import MemoryFact, MemorySearchResult
 
 logger = logging.getLogger(__name__)
 
@@ -106,15 +106,15 @@ class QdrantMemoryStore(AbstractMemoryStore):
             points=[point],
         )
 
-    async def search(
+    async def search_scored(
         self,
         user_id: str,
         query_embedding: list[float],
         top_k: int = 10,
         speaker: str | None = None,
         session_id: str | None = None,
-    ) -> list[MemoryFact]:
-        """Search for similar facts belonging to a user."""
+    ) -> list[MemorySearchResult]:
+        """Search for similar facts belonging to a user, returning facts with vector similarity scores."""
         await self._ensure_collection()
         must_conditions = [FieldCondition(key="user_id", match=MatchValue(value=user_id))]
         if speaker is not None:
@@ -132,7 +132,29 @@ class QdrantMemoryStore(AbstractMemoryStore):
             query_filter=Filter(must=must_conditions),
             limit=top_k,
         )
-        return [MemoryFact(**point.payload) for point in results.points]
+        return [
+            MemorySearchResult(fact=MemoryFact(**point.payload), score=float(point.score))
+            for point in results.points
+        ]
+
+    async def search(
+        self,
+        user_id: str,
+        query_embedding: list[float],
+        top_k: int = 10,
+        speaker: str | None = None,
+        session_id: str | None = None,
+    ) -> list[MemoryFact]:
+        """Search for similar facts belonging to a user."""
+        scored = await self.search_scored(
+            user_id=user_id,
+            query_embedding=query_embedding,
+            top_k=top_k,
+            speaker=speaker,
+            session_id=session_id,
+        )
+        return [item.fact for item in scored]
+
 
     async def get(self, memory_id: str, user_id: str) -> MemoryFact | None:
         """Retrieve a single fact by id if it belongs to the given user."""

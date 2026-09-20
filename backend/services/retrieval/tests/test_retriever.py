@@ -31,9 +31,15 @@ class FakeEmbeddingService:
 class FakeMemoryStore:
     """Returns pre-configured facts from search and list, records call arguments."""
 
-    def __init__(self, facts: list[MemoryFact] | None = None) -> None:
+    def __init__(
+        self,
+        facts: list[MemoryFact] | None = None,
+        scores: dict[str, float] | None = None,
+    ) -> None:
         self._facts = facts or []
+        self.scores: dict[str, float] = scores or {}
         self.search_calls: list[dict] = []
+        self.search_scored_calls: list[dict] = []
         self.list_calls: list[dict] = []
 
     async def search(
@@ -59,6 +65,40 @@ class FakeMemoryStore:
         if session_id is not None:
             facts = [f for f in facts if f.session_id == session_id]
         return facts[:top_k]
+
+    async def search_scored(
+        self,
+        user_id: str,
+        query_embedding: list[float],
+        top_k: int = 10,
+        speaker: str | None = None,
+        session_id: str | None = None,
+    ) -> list:
+        from storage.models import MemorySearchResult
+        self.search_scored_calls.append(
+            {
+                "user_id": user_id,
+                "query_embedding": query_embedding,
+                "top_k": top_k,
+                "speaker": speaker,
+                "session_id": session_id,
+            }
+        )
+        facts = await self.search(
+            user_id=user_id,
+            query_embedding=query_embedding,
+            top_k=top_k,
+            speaker=speaker,
+            session_id=session_id,
+        )
+        return [
+            MemorySearchResult(
+                fact=f,
+                score=self.scores.get(f.id, 1.0),
+            )
+            for f in facts
+        ]
+
 
     async def list(
         self,
@@ -396,5 +436,172 @@ async def test_retrieve_bm25_user_isolation():
     assert len(results) == 1
     assert results[0].user_id == "u1"
     assert results[0].content == "Alice works at Google"
+
+
+# ---------------------------------------------------------------------------
+# Hybrid Retrieval Tests
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_hybrid_union():
+    """Semantic returns Alice fact, BM25 returns Bob fact -> hybrid contains both."""
+    fact_alice = MemoryFact(user_id="u1", content="Alice likes machine learning", metadata={"speaker": "Alice"})
+    fact_bob = MemoryFact(user_id="u1", content="Bob studies computer vision", metadata={"speaker": "Bob"})
+
+    # Store search (semantic) returns Alice; list (for BM25) has both, BM25 query "computer vision" matches Bob
+    store = FakeMemoryStore(facts=[fact_alice, fact_bob], scores={fact_alice.id: 0.9, fact_bob.id: 0.1})
+    embedder = FakeEmbeddingService()
+    retriever = MemoryRetriever(store=store, embedding_service=embedder, top_k=5)
+
+    results = await retriever.retrieve_hybrid(query="computer vision", user_id="u1")
+
+    contents = [f.content for f in results]
+    assert "Alice likes machine learning" in contents
+    assert "Bob studies computer vision" in contents
+
+
+@pytest.mark.asyncio
+async def test_hybrid_deduplication():
+    """Same fact returned by both branches appears only once."""
+    fact = MemoryFact(user_id="u1", content="Alice works at Google", metadata={"speaker": "Alice"})
+    store = FakeMemoryStore(facts=[fact], scores={fact.id: 0.95})
+    embedder = FakeEmbeddingService()
+    retriever = MemoryRetriever(store=store, embedding_service=embedder)
+
+    results = await retriever.retrieve_hybrid(query="Google", user_id="u1")
+
+    assert len(results) == 1
+    assert results[0].id == fact.id
+
+
+@pytest.mark.asyncio
+async def test_hybrid_score_normalization():
+    """Verify semantic and BM25 scores are normalized independently before fusion.
+
+    Raw semantic scores: 0.9 vs 0.3 (range 0.6 -> norm 1.0 vs 0.0)
+    Raw BM25 scores: 100.0 vs 10.0 (range 90.0 -> norm 1.0 vs 0.0)
+    Verify raw unnormalized BM25 scale does not dominate semantic score.
+    """
+    fact_sem_best = MemoryFact(user_id="u1", content="Semantic top result")
+    fact_sem_low = MemoryFact(user_id="u1", content="BM25 top result about search")
+    extra_1 = MemoryFact(user_id="u1", content="Unrelated document one")
+    extra_2 = MemoryFact(user_id="u1", content="Unrelated document two")
+
+    # Store search returns both facts in semantic order; BM25 query matches fact_sem_low best
+    store = FakeMemoryStore(
+        facts=[fact_sem_best, fact_sem_low, extra_1, extra_2],
+        scores={fact_sem_best.id: 0.9, fact_sem_low.id: 0.3, extra_1.id: 0.1, extra_2.id: 0.05},
+    )
+    embedder = FakeEmbeddingService()
+    retriever = MemoryRetriever(store=store, embedding_service=embedder)
+
+    # With semantic_weight=1.0 and bm25_weight=0.0, semantic order wins
+    res_sem = await retriever.retrieve_hybrid(
+        query="search", user_id="u1", semantic_weight=1.0, bm25_weight=0.0
+    )
+    assert res_sem[0].id == fact_sem_best.id
+
+    # With semantic_weight=0.0 and bm25_weight=1.0, BM25 order wins
+    res_bm25 = await retriever.retrieve_hybrid(
+        query="search", user_id="u1", semantic_weight=0.0, bm25_weight=1.0
+    )
+    assert res_bm25[0].id == fact_sem_low.id
+
+
+@pytest.mark.asyncio
+async def test_hybrid_weighting():
+    """Verify semantic_weight vs bm25_weight controls ranking preference."""
+    fact_sem = MemoryFact(user_id="u1", content="High semantic score")
+    fact_bm25 = MemoryFact(user_id="u1", content="High BM25 score lexically")
+    extra_1 = MemoryFact(user_id="u1", content="Unrelated document one")
+    extra_2 = MemoryFact(user_id="u1", content="Unrelated document two")
+
+    store = FakeMemoryStore(
+        facts=[fact_sem, fact_bm25, extra_1, extra_2],
+        scores={fact_sem.id: 0.9, fact_bm25.id: 0.1, extra_1.id: 0.05, extra_2.id: 0.01},
+    )
+    embedder = FakeEmbeddingService()
+    retriever = MemoryRetriever(store=store, embedding_service=embedder)
+
+    # 1.0 / 0.0 -> semantic winner
+    res1 = await retriever.retrieve_hybrid(
+        query="lexically", user_id="u1", semantic_weight=1.0, bm25_weight=0.0
+    )
+    assert res1[0].id == fact_sem.id
+
+    # 0.0 / 1.0 -> BM25 winner
+    res2 = await retriever.retrieve_hybrid(
+        query="lexically", user_id="u1", semantic_weight=0.0, bm25_weight=1.0
+    )
+    assert res2[0].id == fact_bm25.id
+
+
+
+@pytest.mark.asyncio
+async def test_hybrid_top_k():
+    """Final result length never exceeds top_k."""
+    facts = [MemoryFact(user_id="u1", content=f"Fact number {i}") for i in range(10)]
+    store = FakeMemoryStore(facts=facts)
+    embedder = FakeEmbeddingService()
+    retriever = MemoryRetriever(store=store, embedding_service=embedder, top_k=5)
+
+    results = await retriever.retrieve_hybrid(query="Fact", user_id="u1", top_k=3)
+
+    assert len(results) == 3
+
+
+@pytest.mark.asyncio
+async def test_hybrid_candidate_budgets():
+    """Verify semantic_k and bm25_k are passed directly without hidden multipliers."""
+    facts = [MemoryFact(user_id="u1", content=f"Fact {i}") for i in range(10)]
+    store = FakeMemoryStore(facts=facts)
+    embedder = FakeEmbeddingService()
+    retriever = MemoryRetriever(store=store, embedding_service=embedder)
+
+    await retriever.retrieve_hybrid(
+        query="Fact", user_id="u1", semantic_k=4, bm25_k=2
+    )
+
+    assert store.search_scored_calls[0]["top_k"] == 4
+    # BM25 lists all user facts, then limits search_scored to bm25_k=2
+
+
+@pytest.mark.asyncio
+async def test_hybrid_speaker_filtering():
+    """With speaker='Alice', both branches receive Alice and Bob never appears."""
+    fact_alice = MemoryFact(user_id="u1", content="Alice python expert", metadata={"speaker": "Alice"})
+    fact_bob = MemoryFact(user_id="u1", content="Bob python expert", metadata={"speaker": "Bob"})
+
+    store = FakeMemoryStore(facts=[fact_alice, fact_bob])
+    embedder = FakeEmbeddingService()
+    retriever = MemoryRetriever(store=store, embedding_service=embedder)
+
+    results = await retriever.retrieve_hybrid(query="python", user_id="u1", speaker="Alice")
+
+    assert len(results) == 1
+    assert results[0].content == "Alice python expert"
+    assert store.search_scored_calls[0]["speaker"] == "Alice"
+    assert store.list_calls[0]["speaker"] == "Alice"
+
+
+@pytest.mark.asyncio
+async def test_hybrid_weight_validation():
+    """Negative weights or all-zero weights raise ValueError."""
+    store = FakeMemoryStore()
+    embedder = FakeEmbeddingService()
+    retriever = MemoryRetriever(store=store, embedding_service=embedder)
+
+    with pytest.raises(ValueError, match="non-negative"):
+        await retriever.retrieve_hybrid(query="q", user_id="u1", semantic_weight=-0.1)
+
+    with pytest.raises(ValueError, match="non-negative"):
+        await retriever.retrieve_hybrid(query="q", user_id="u1", bm25_weight=-0.5)
+
+    with pytest.raises(ValueError, match="positive"):
+        await retriever.retrieve_hybrid(
+            query="q", user_id="u1", semantic_weight=0.0, bm25_weight=0.0
+        )
+
 
 

@@ -50,3 +50,7 @@ class SearchResult(BaseModel):
 
     fact: MemoryFact
     score: float
+
+
+MemorySearchResult = SearchResult
+

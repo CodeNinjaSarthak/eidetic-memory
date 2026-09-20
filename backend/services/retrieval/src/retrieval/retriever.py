@@ -1,5 +1,4 @@
-"""Semantic memory retrieval with optional importance-based re-ranking."""
-
+from dataclasses import dataclass
 import asyncio
 import logging
 import time
@@ -7,15 +6,29 @@ import time
 import httpx
 
 from llm.embeddings.base import AbstractEmbeddingService
-from retrieval.bm25 import BM25Index
+from retrieval.bm25 import BM25Index, BM25SearchResult
 from storage.base import AbstractMemoryStore
-from storage.models import MemoryFact
+from storage.models import MemoryFact, MemorySearchResult
 
 from typing import Literal
 
 logger = logging.getLogger(__name__)
 
 RetrievalMode = Literal["flat", "speaker"]
+
+
+@dataclass
+class _FusedCandidate:
+    """Internal candidate structure holding branch and fused scores."""
+
+    memory_id: str
+    fact: MemoryFact
+    semantic_score: float = 0.0
+    bm25_score: float = 0.0
+    normalized_semantic_score: float = 0.0
+    normalized_bm25_score: float = 0.0
+    fused_score: float = 0.0
+
 
 
 class JinaRateLimiter:
@@ -246,6 +259,19 @@ class MemoryRetriever:
             speaker=speaker,
         )
 
+    async def retrieve_bm25_scored(
+        self,
+        query: str,
+        user_id: str,
+        top_k: int | None = None,
+        speaker: str | None = None,
+    ) -> list[BM25SearchResult]:
+        """Perform BM25 lexical retrieval returning facts with scores."""
+        effective_top_k = top_k if top_k is not None else self._top_k
+        facts = await self._store.list(user_id=user_id, speaker=speaker)
+        index = BM25Index(facts)
+        return index.search_scored(query=query, top_k=effective_top_k)
+
     async def retrieve_bm25(
         self,
         query: str,
@@ -254,10 +280,136 @@ class MemoryRetriever:
         speaker: str | None = None,
     ) -> list[MemoryFact]:
         """Perform BM25 lexical retrieval over user memories, optionally filtered by speaker."""
+        results = await self.retrieve_bm25_scored(
+            query=query, user_id=user_id, top_k=top_k, speaker=speaker
+        )
+        return [res.fact for res in results]
+
+    async def _execute_semantic_scored(
+        self,
+        query: str,
+        user_id: str,
+        top_k: int,
+        speaker: str | None = None,
+    ) -> list[MemorySearchResult]:
+        """Internal semantic retrieval path returning facts with vector similarity scores."""
+        query_embedding = await self._embedding_service.embed(query)
+        return await self._store.search_scored(
+            user_id=user_id,
+            query_embedding=query_embedding,
+            top_k=top_k,
+            speaker=speaker,
+        )
+
+    async def retrieve_hybrid(
+        self,
+        query: str,
+        user_id: str,
+        top_k: int | None = None,
+        semantic_k: int | None = None,
+        bm25_k: int | None = None,
+        speaker: str | None = None,
+        semantic_weight: float = 0.5,
+        bm25_weight: float = 0.5,
+    ) -> list[MemoryFact]:
+        """Perform hybrid (semantic + BM25) retrieval with candidate score fusion.
+
+        Args:
+            query: Natural language search query.
+            user_id: User identifier.
+            top_k: Final top-K candidates to return (defaults to self._top_k).
+            semantic_k: Raw candidate budget for semantic branch.
+            bm25_k: Raw candidate budget for BM25 branch.
+            speaker: Optional speaker filter applied to both branches.
+            semantic_weight: Weight for semantic similarity score.
+            bm25_weight: Weight for BM25 score.
+
+        Returns:
+            List of MemoryFact objects up to top_k, ordered by fused retrieval score.
+        """
+        if semantic_weight < 0 or bm25_weight < 0:
+            raise ValueError("Retrieval weights must be non-negative")
+        total_weight = semantic_weight + bm25_weight
+        if total_weight <= 0:
+            raise ValueError("At least one retrieval weight must be positive")
+
+        norm_sem_weight = semantic_weight / total_weight
+        norm_bm25_weight = bm25_weight / total_weight
+
         effective_top_k = top_k if top_k is not None else self._top_k
-        facts = await self._store.list(user_id=user_id, speaker=speaker)
-        index = BM25Index(facts)
-        return index.search(query=query, top_k=effective_top_k)
+        effective_semantic_k = semantic_k if semantic_k is not None else effective_top_k
+        effective_bm25_k = bm25_k if bm25_k is not None else effective_top_k
+
+        semantic_results = await self._execute_semantic_scored(
+            query=query,
+            user_id=user_id,
+            top_k=effective_semantic_k,
+            speaker=speaker,
+        )
+
+        bm25_results = await self.retrieve_bm25_scored(
+            query=query,
+            user_id=user_id,
+            top_k=effective_bm25_k,
+            speaker=speaker,
+        )
+
+        norm_sem_map: dict[str, float] = {}
+        if semantic_results:
+            sem_scores = [r.score for r in semantic_results]
+            min_sem, max_sem = min(sem_scores), max(sem_scores)
+            for r in semantic_results:
+                if max_sem > min_sem:
+                    norm_sem_map[r.fact.id] = (r.score - min_sem) / (max_sem - min_sem)
+                else:
+                    norm_sem_map[r.fact.id] = 1.0
+
+        norm_bm25_map: dict[str, float] = {}
+        if bm25_results:
+            bm25_scores = [r.score for r in bm25_results]
+            min_bm25, max_bm25 = min(bm25_scores), max(bm25_scores)
+            for r in bm25_results:
+                if max_bm25 > min_bm25:
+                    norm_bm25_map[r.fact.id] = (r.score - min_bm25) / (max_bm25 - min_bm25)
+                else:
+                    norm_bm25_map[r.fact.id] = 1.0
+
+        candidates: dict[str, _FusedCandidate] = {}
+
+        for r in semantic_results:
+            candidates[r.fact.id] = _FusedCandidate(
+                memory_id=r.fact.id,
+                fact=r.fact,
+                semantic_score=r.score,
+                normalized_semantic_score=norm_sem_map.get(r.fact.id, 0.0),
+            )
+
+        for r in bm25_results:
+            if r.fact.id in candidates:
+                cand = candidates[r.fact.id]
+                cand.bm25_score = r.score
+                cand.normalized_bm25_score = norm_bm25_map.get(r.fact.id, 0.0)
+            else:
+                candidates[r.fact.id] = _FusedCandidate(
+                    memory_id=r.fact.id,
+                    fact=r.fact,
+                    bm25_score=r.score,
+                    normalized_bm25_score=norm_bm25_map.get(r.fact.id, 0.0),
+                )
+
+        for cand in candidates.values():
+            cand.fused_score = (
+                norm_sem_weight * cand.normalized_semantic_score
+                + norm_bm25_weight * cand.normalized_bm25_score
+            )
+
+        sorted_candidates = sorted(
+            candidates.values(),
+            key=lambda c: (-c.fused_score, c.fact.id),
+        )
+
+        return [c.fact for c in sorted_candidates[:effective_top_k]]
+
 
     async def retrieve(
         self,
