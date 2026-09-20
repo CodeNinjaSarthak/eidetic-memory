@@ -25,8 +25,10 @@ class AbstractMemoryStore(ABC):
         user_id: str,
         query_embedding: list[float],
         top_k: int = 10,
+        speaker: str | None = None,
+        session_id: str | None = None,
     ) -> list[MemoryFact]:
-        """Return the top-k most similar facts for a user by embedding similarity."""
+        """Return the top-k most similar facts for a user by embedding similarity, optionally filtered by speaker or session_id."""
 
     @abstractmethod
     async def get(self, memory_id: str, user_id: str) -> MemoryFact | None:

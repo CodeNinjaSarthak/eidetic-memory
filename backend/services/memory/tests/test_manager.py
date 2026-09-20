@@ -1,6 +1,7 @@
 """Behavioral tests for the MemoryManager orchestrator."""
 
 from abc import ABC, abstractmethod
+from datetime import UTC, datetime
 from typing import Any
 
 import pytest
@@ -490,3 +491,90 @@ async def test_all_noop_returns_empty_list() -> None:
 
     assert results == []
     assert store.facts["fact-1"].content == "User likes hiking"
+
+
+@pytest.mark.asyncio
+async def test_add_operation_stores_provenance_metadata() -> None:
+    llm = FakeLLMService(
+        extraction_response={"facts": ["User works at Google"]},
+        batch_evolution_response={
+            "memory": [{"event": "ADD", "text": "User works at Google"}]
+        },
+    )
+    manager, _, store = _build_manager(llm)
+
+    ts = datetime(2023, 5, 8, 13, 56, tzinfo=UTC)
+    results = await manager.add_memory(
+        _make_pair(),
+        user_id=_USER_ID,
+        session_id=_SESSION_ID,
+        current_speaker="Alice",
+        source_timestamp=ts,
+    )
+
+    assert len(results) == 1
+    assert results[0].metadata["speaker"] == "Alice"
+    assert results[0].metadata["source_session_id"] == _SESSION_ID
+    assert results[0].metadata["source_timestamp"] == "2023-05-08T13:56:00+00:00"
+
+
+@pytest.mark.asyncio
+async def test_add_operation_without_speaker_does_not_set_speaker_metadata() -> None:
+    llm = FakeLLMService(
+        extraction_response={"facts": ["User works at Google"]},
+        batch_evolution_response={
+            "memory": [{"event": "ADD", "text": "User works at Google"}]
+        },
+    )
+    manager, _, _ = _build_manager(llm)
+
+    results = await manager.add_memory(
+        _make_pair(), user_id=_USER_ID, session_id=_SESSION_ID, current_speaker=None
+    )
+
+    assert len(results) == 1
+    assert "speaker" not in results[0].metadata
+    assert results[0].metadata["source_session_id"] == _SESSION_ID
+
+
+@pytest.mark.asyncio
+async def test_update_operation_preserves_existing_metadata() -> None:
+    store = FakeMemoryStore()
+    existing_meta = {
+        "speaker": "Bob",
+        "source_session_id": "session-old",
+        "source_timestamp": "2023-01-01T00:00:00+00:00",
+        "custom_key": "custom_val",
+    }
+    existing = MemoryFact(
+        id="fact-1", user_id=_USER_ID, content="User works at Meta", metadata=existing_meta
+    )
+    store._facts["fact-1"] = existing
+    store.search_results = [existing]
+
+    llm = FakeLLMService(
+        extraction_response={"facts": ["User works at Google"]},
+        batch_evolution_response={
+            "memory": [
+                {
+                    "event": "UPDATE",
+                    "id": "0",
+                    "text": "User works at Google",
+                    "old_memory": "User works at Meta",
+                }
+            ]
+        },
+    )
+    manager, _, _ = _build_manager(llm, store=store)
+
+    results = await manager.add_memory(
+        _make_pair(),
+        user_id=_USER_ID,
+        session_id="session-new",
+        current_speaker="Alice",
+    )
+
+    assert len(results) == 1
+    assert store.facts["fact-1"].content == "User works at Google"
+    assert store.facts["fact-1"].metadata == existing_meta
+

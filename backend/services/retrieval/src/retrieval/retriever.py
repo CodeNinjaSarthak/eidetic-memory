@@ -10,7 +10,11 @@ from llm.embeddings.base import AbstractEmbeddingService
 from storage.base import AbstractMemoryStore
 from storage.models import MemoryFact
 
+from typing import Literal
+
 logger = logging.getLogger(__name__)
+
+RetrievalMode = Literal["flat", "speaker"]
 
 
 class JinaRateLimiter:
@@ -110,6 +114,7 @@ class MemoryRetriever:
         rerank_by_importance: bool = True,
         jina_api_key: str | None = None,
         reranker_fetch_multiplier: int = 3,
+        mode: RetrievalMode = "flat",
     ) -> None:
         self._store = store
         self._embedding_service = embedding_service
@@ -117,6 +122,7 @@ class MemoryRetriever:
         self._rerank_by_importance = rerank_by_importance
         self._jina_api_key = jina_api_key
         self._reranker_fetch_multiplier = reranker_fetch_multiplier
+        self._mode: RetrievalMode = mode
 
     async def _jina_rerank(
         self,
@@ -178,22 +184,14 @@ class MemoryRetriever:
         logger.error("Jina reranker exhausted retries, falling back to vector order")
         return facts[:top_k]
 
-    async def retrieve(
+    async def _execute_retrieval(
         self,
         query: str,
         user_id: str,
         top_k: int | None = None,
+        speaker: str | None = None,
     ) -> list[MemoryFact]:
-        """Embed the query, search for similar facts, and optionally re-rank.
-
-        Args:
-            query: The natural-language query to search for.
-            user_id: Scope the search to this user's memories.
-            top_k: Override the instance default for number of results.
-
-        Returns:
-            A list of MemoryFact instances ordered by relevance.
-        """
+        """Internal retrieval pipeline: embed query, search store (optionally speaker-filtered), and re-rank."""
         effective_top_k = top_k if top_k is not None else self._top_k
         fetch_k = (
             effective_top_k * self._reranker_fetch_multiplier
@@ -207,6 +205,7 @@ class MemoryRetriever:
             user_id=user_id,
             query_embedding=query_embedding,
             top_k=fetch_k,
+            speaker=speaker,
         )
 
         if self._rerank_by_importance and _has_importance_scores(facts):
@@ -216,3 +215,61 @@ class MemoryRetriever:
             facts = await self._jina_rerank(query, facts, effective_top_k)
 
         return facts[:effective_top_k]
+
+    async def retrieve_flat(
+        self,
+        query: str,
+        user_id: str,
+        top_k: int | None = None,
+    ) -> list[MemoryFact]:
+        """Perform flat semantic retrieval over all user memories without speaker filtering."""
+        return await self._execute_retrieval(
+            query=query,
+            user_id=user_id,
+            top_k=top_k,
+            speaker=None,
+        )
+
+    async def retrieve_for_speaker(
+        self,
+        query: str,
+        user_id: str,
+        speaker: str,
+        top_k: int | None = None,
+    ) -> list[MemoryFact]:
+        """Perform speaker-filtered semantic retrieval."""
+        return await self._execute_retrieval(
+            query=query,
+            user_id=user_id,
+            top_k=top_k,
+            speaker=speaker,
+        )
+
+    async def retrieve(
+        self,
+        query: str,
+        user_id: str,
+        top_k: int | None = None,
+        speaker: str | None = None,
+        mode: RetrievalMode | None = None,
+    ) -> list[MemoryFact]:
+        """Embed the query, search for similar facts, and optionally re-rank.
+
+        Args:
+            query: The natural-language query to search for.
+            user_id: Scope the search to this user's memories.
+            top_k: Override the instance default for number of results.
+            speaker: Optional speaker filter.
+            mode: Retrieval mode override ('flat' or 'speaker').
+
+        Returns:
+            A list of MemoryFact instances ordered by relevance.
+        """
+        effective_mode = mode or self._mode
+        if effective_mode == "speaker" or speaker is not None:
+            if speaker is None:
+                raise ValueError("speaker must be provided when mode is 'speaker'")
+            return await self.retrieve_for_speaker(
+                query=query, user_id=user_id, speaker=speaker, top_k=top_k
+            )
+        return await self.retrieve_flat(query=query, user_id=user_id, top_k=top_k)

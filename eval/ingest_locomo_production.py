@@ -332,6 +332,15 @@ async def main() -> None:
                 summary_turn_counter: int = 0
                 summary_context_lines: list[str] = []
 
+                source_timestamp: datetime | str | None = None
+                if session_datetime:
+                    try:
+                        source_timestamp = datetime.strptime(
+                            session_datetime, "%I:%M %p on %d %B, %Y"
+                        ).replace(tzinfo=UTC)
+                    except ValueError:
+                        source_timestamp = session_datetime
+
                 for i in tqdm(
                     range(len(session_turns)),
                     desc=f"{conv_id}/{session_id}",
@@ -419,6 +428,7 @@ async def main() -> None:
                                 conversation_summary=conversation_summary,
                                 recent_messages=recent_messages_window,
                                 current_speaker=speaker_name,
+                                source_timestamp=source_timestamp,
                             )
                             break
                         except _RETRYABLE_ERRORS as e:

@@ -77,6 +77,16 @@ class QdrantMemoryStore(AbstractMemoryStore):
                 field_name="content",
                 field_schema="text",
             )
+            await self._client.create_payload_index(
+                collection_name=self._collection_name,
+                field_name="metadata.speaker",
+                field_schema="keyword",
+            )
+            await self._client.create_payload_index(
+                collection_name=self._collection_name,
+                field_name="session_id",
+                field_schema="keyword",
+            )
             logger.info("Created Qdrant collection '%s'", self._collection_name)
         QdrantMemoryStore._initialized = True
 
@@ -101,15 +111,25 @@ class QdrantMemoryStore(AbstractMemoryStore):
         user_id: str,
         query_embedding: list[float],
         top_k: int = 10,
+        speaker: str | None = None,
+        session_id: str | None = None,
     ) -> list[MemoryFact]:
         """Search for similar facts belonging to a user."""
         await self._ensure_collection()
+        must_conditions = [FieldCondition(key="user_id", match=MatchValue(value=user_id))]
+        if speaker is not None:
+            must_conditions.append(
+                FieldCondition(key="metadata.speaker", match=MatchValue(value=speaker))
+            )
+        if session_id is not None:
+            must_conditions.append(
+                FieldCondition(key="session_id", match=MatchValue(value=session_id))
+            )
+
         results = await self._client.query_points(
             collection_name=self._collection_name,
             query=query_embedding,
-            query_filter=Filter(
-                must=[FieldCondition(key="user_id", match=MatchValue(value=user_id))]
-            ),
+            query_filter=Filter(must=must_conditions),
             limit=top_k,
         )
         return [MemoryFact(**point.payload) for point in results.points]

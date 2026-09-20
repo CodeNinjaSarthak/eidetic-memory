@@ -7,6 +7,8 @@ into a single entry point for adding and searching memories.
 import asyncio
 import logging
 
+from datetime import datetime
+
 from llm.embeddings.base import AbstractEmbeddingService
 from llm.generation.base import AbstractLLMService
 from memory.models.conversation import ConversationPair, Message
@@ -77,6 +79,7 @@ class MemoryManager:
         conversation_summary: str | None = None,
         recent_messages: list[Message] | None = None,
         current_speaker: str | None = None,
+        source_timestamp: datetime | str | None = None,
     ) -> list[MemoryFact]:
         """Extract facts from a conversation pair and evolve the memory store.
 
@@ -87,6 +90,7 @@ class MemoryManager:
             conversation_summary: Optional summary of the conversation so far.
             recent_messages: Optional recent messages for context.
             current_speaker: Optional name of the speaker whose turn is being processed.
+            source_timestamp: Optional timestamp for the memory source.
 
         Returns:
             List of MemoryFact instances that were added or updated.
@@ -141,11 +145,23 @@ class MemoryManager:
             embedding = embeddings[candidate]
 
             if update.operation == MemoryOperation.ADD:
+                metadata: dict[str, Any] = {}
+                if current_speaker is not None:
+                    metadata["speaker"] = current_speaker
+                if session_id is not None:
+                    metadata["source_session_id"] = session_id
+                if source_timestamp is not None:
+                    metadata["source_timestamp"] = (
+                        source_timestamp.isoformat()
+                        if isinstance(source_timestamp, datetime)
+                        else source_timestamp
+                    )
                 fact = MemoryFact(
                     user_id=user_id,
                     session_id=session_id,
                     content=candidate,
                     embedding=embedding,
+                    metadata=metadata,
                 )
                 await self._store.upsert(fact)
                 results.append(fact)

@@ -25,9 +25,16 @@ class FakeMemoryStore(AbstractMemoryStore):
         user_id: str,
         query_embedding: list[float],
         top_k: int = 10,
+        speaker: str | None = None,
+        session_id: str | None = None,
     ) -> list[MemoryFact]:
         """Return all facts for the given user, ignoring embeddings."""
-        return [f for f in self._facts.values() if f.user_id == user_id][:top_k]
+        facts = [f for f in self._facts.values() if f.user_id == user_id]
+        if speaker is not None:
+            facts = [f for f in facts if f.metadata.get("speaker") == speaker]
+        if session_id is not None:
+            facts = [f for f in facts if f.session_id == session_id]
+        return facts[:top_k]
 
     async def get(self, memory_id: str, user_id: str) -> MemoryFact | None:
         """Retrieve a fact by id if it belongs to the given user."""
@@ -182,3 +189,21 @@ def test_qdrant_store_is_constructable_from_settings() -> None:
 
     assert store._collection_name == "test-collection"
     assert store._embedding_dimension == 1536
+
+
+async def test_fact_metadata_survives_store_roundtrip(store: FakeMemoryStore) -> None:
+    metadata = {
+        "speaker": "Alice",
+        "source_session_id": "session_1",
+        "source_timestamp": "2023-05-08T13:56:00+00:00",
+    }
+    fact = _make_fact(metadata=metadata)
+
+    await store.upsert(fact)
+    retrieved = await store.get(fact.id, "user-1")
+
+    assert retrieved is not None
+    assert retrieved.metadata == metadata
+    payload = fact.to_qdrant_payload()
+    assert payload["metadata"] == metadata
+
