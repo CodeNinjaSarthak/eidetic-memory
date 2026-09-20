@@ -1,0 +1,17 @@
+[project]
+name = "eval"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [
+    { name = "CodeNinjaSarthak", email = "sarthak4156@gmail.com" }
+]
+requires-python = ">=3.13"
+dependencies = [
+    "azure-identity>=1.25.3",
+    "mem0ai>=0.1.0",
+]
+
+[build-system]
+requires = ["uv_build>=0.10.10,<0.11.0"]
+build-backend = "uv_build"

@@ -1,0 +1,59 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+.venv/
+*.egg-info/
+dist/
+build/
+.eggs/
+
+# uv
+.uv/
+
+# Environment
+.env.development
+.env.production
+.env.local
+!.env.development.example
+
+# Testing
+.pytest_cache/
+.coverage
+htmlcov/
+.mypy_cache/
+.ruff_cache/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# IDEs
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Next.js
+apps/web/.next/
+apps/web/node_modules/
+apps/web/.env.local
+
+# Eval data (large files)
+eval/data/*.json
+
+.claude
+Claude.md
+eval/results/*.json
+eval/checkpoints/
+frontend/.next/
+frontend/node_modules/
+cl.md
+eval/results/archive/
+eval/results/*.json
+eval/logs/
+eval/checkpoints/
+eval/results/smoke_test*.json
+eval/eval_qa_accuracy_cat1_order_exp.py

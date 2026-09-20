@@ -1,0 +1,27 @@
+[project]
+name = "storage"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [
+    { name = "CodeNinjaSarthak", email = "sarthak4156@gmail.com" }
+]
+requires-python = ">=3.13"
+dependencies = [
+    "config",
+    "pydantic>=2.12.5",
+    "qdrant-client>=1.14.2",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.0.2",
+    "pytest-asyncio>=1.3.0",
+]
+
+[build-system]
+requires = ["uv_build>=0.10.10,<0.11.0"]
+build-backend = "uv_build"
+
+[tool.uv.sources]
+config = { workspace = true }
