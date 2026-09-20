@@ -1,6 +1,9 @@
 """Behavioral tests for MemoryRetriever."""
 
+from __future__ import annotations
+
 import pytest
+
 
 from retrieval.retriever import MemoryRetriever
 from storage.models import MemoryFact
@@ -26,11 +29,12 @@ class FakeEmbeddingService:
 
 
 class FakeMemoryStore:
-    """Returns pre-configured facts from search, records call arguments."""
+    """Returns pre-configured facts from search and list, records call arguments."""
 
     def __init__(self, facts: list[MemoryFact] | None = None) -> None:
         self._facts = facts or []
         self.search_calls: list[dict] = []
+        self.list_calls: list[dict] = []
 
     async def search(
         self,
@@ -49,12 +53,33 @@ class FakeMemoryStore:
                 "session_id": session_id,
             }
         )
-        facts = list(self._facts)
+        facts = [f for f in self._facts if f.user_id == user_id]
         if speaker is not None:
             facts = [f for f in facts if f.metadata.get("speaker") == speaker]
         if session_id is not None:
             facts = [f for f in facts if f.session_id == session_id]
         return facts[:top_k]
+
+    async def list(
+        self,
+        user_id: str,
+        speaker: str | None = None,
+        session_id: str | None = None,
+    ) -> list[MemoryFact]:
+        self.list_calls.append(
+            {
+                "user_id": user_id,
+                "speaker": speaker,
+                "session_id": session_id,
+            }
+        )
+        facts = [f for f in self._facts if f.user_id == user_id]
+        if speaker is not None:
+            facts = [f for f in facts if f.metadata.get("speaker") == speaker]
+        if session_id is not None:
+            facts = [f for f in facts if f.session_id == session_id]
+        facts.sort(key=lambda f: f.created_at, reverse=True)
+        return facts
 
     async def upsert(self, fact: MemoryFact) -> None:
         pass
@@ -66,7 +91,8 @@ class FakeMemoryStore:
         pass
 
     async def list_all(self, user_id: str) -> list[MemoryFact]:
-        return []
+        return await self.list(user_id=user_id)
+
 
 
 # ---------------------------------------------------------------------------
@@ -294,4 +320,81 @@ async def test_retrieval_mode_configuration_and_backwards_compatibility():
     )
     assert len(res_override) == 1
     assert res_override[0].content == "Bob fact"
+
+
+@pytest.mark.asyncio
+async def test_retrieve_bm25_lexical_matching():
+    facts = [
+        MemoryFact(user_id="u1", content="Alice works at Google", metadata={"speaker": "Alice"}),
+        MemoryFact(user_id="u1", content="Bob studies computer vision", metadata={"speaker": "Bob"}),
+        MemoryFact(user_id="u1", content="Alice likes hiking", metadata={"speaker": "Alice"}),
+    ]
+    store = FakeMemoryStore(facts=facts)
+    embedder = FakeEmbeddingService()
+    retriever = MemoryRetriever(store=store, embedding_service=embedder)
+
+    results = await retriever.retrieve_bm25(query="Google", user_id="u1")
+
+    assert len(results) > 0
+    assert results[0].content == "Alice works at Google"
+
+
+@pytest.mark.asyncio
+async def test_retrieve_bm25_does_not_invoke_embeddings():
+    facts = [MemoryFact(user_id="u1", content="Alice works at Google")]
+    store = FakeMemoryStore(facts=facts)
+    embedder = FakeEmbeddingService()
+    retriever = MemoryRetriever(store=store, embedding_service=embedder)
+
+    await retriever.retrieve_bm25(query="Google", user_id="u1")
+
+    assert len(embedder.calls) == 0
+
+
+@pytest.mark.asyncio
+async def test_retrieve_bm25_speaker_filtering():
+    facts = [
+        MemoryFact(user_id="u1", content="Alice works at Google", metadata={"speaker": "Alice"}),
+        MemoryFact(user_id="u1", content="Bob studies computer vision", metadata={"speaker": "Bob"}),
+    ]
+    store = FakeMemoryStore(facts=facts)
+    embedder = FakeEmbeddingService()
+    retriever = MemoryRetriever(store=store, embedding_service=embedder)
+
+    results = await retriever.retrieve_bm25(query="computer vision", user_id="u1", speaker="Alice")
+
+    assert len(results) == 0
+    assert store.list_calls[0]["speaker"] == "Alice"
+
+
+@pytest.mark.asyncio
+async def test_retrieve_bm25_top_k():
+    facts = [
+        MemoryFact(user_id="u1", content=f"Fact number {i}") for i in range(10)
+    ]
+    store = FakeMemoryStore(facts=facts)
+    embedder = FakeEmbeddingService()
+    retriever = MemoryRetriever(store=store, embedding_service=embedder, top_k=5)
+
+    res_default = await retriever.retrieve_bm25(query="Fact", user_id="u1")
+    assert len(res_default) == 5
+
+    res_override = await retriever.retrieve_bm25(query="Fact", user_id="u1", top_k=2)
+    assert len(res_override) == 2
+
+
+@pytest.mark.asyncio
+async def test_retrieve_bm25_user_isolation():
+    fact_u1 = MemoryFact(user_id="u1", content="Alice works at Google")
+    fact_u2 = MemoryFact(user_id="u2", content="Bob works at Google")
+    store = FakeMemoryStore(facts=[fact_u1, fact_u2])
+    embedder = FakeEmbeddingService()
+    retriever = MemoryRetriever(store=store, embedding_service=embedder)
+
+    results = await retriever.retrieve_bm25(query="Google", user_id="u1")
+
+    assert len(results) == 1
+    assert results[0].user_id == "u1"
+    assert results[0].content == "Alice works at Google"
+
 

@@ -7,6 +7,7 @@ import time
 import httpx
 
 from llm.embeddings.base import AbstractEmbeddingService
+from retrieval.bm25 import BM25Index
 from storage.base import AbstractMemoryStore
 from storage.models import MemoryFact
 
@@ -244,6 +245,19 @@ class MemoryRetriever:
             top_k=top_k,
             speaker=speaker,
         )
+
+    async def retrieve_bm25(
+        self,
+        query: str,
+        user_id: str,
+        top_k: int | None = None,
+        speaker: str | None = None,
+    ) -> list[MemoryFact]:
+        """Perform BM25 lexical retrieval over user memories, optionally filtered by speaker."""
+        effective_top_k = top_k if top_k is not None else self._top_k
+        facts = await self._store.list(user_id=user_id, speaker=speaker)
+        index = BM25Index(facts)
+        return index.search(query=query, top_k=effective_top_k)
 
     async def retrieve(
         self,

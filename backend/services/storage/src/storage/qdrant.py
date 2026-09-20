@@ -156,19 +156,30 @@ class QdrantMemoryStore(AbstractMemoryStore):
             points_selector=PointIdsList(points=[memory_id]),
         )
 
-    async def list_all(self, user_id: str) -> list[MemoryFact]:
-        """Return all facts for a user, ordered by created_at descending."""
+    async def list(
+        self,
+        user_id: str,
+        speaker: str | None = None,
+        session_id: str | None = None,
+    ) -> list[MemoryFact]:
+        """Retrieve payloads for user's memories without vector search, filtered by speaker/session_id."""
         await self._ensure_collection()
+        must_conditions = [FieldCondition(key="user_id", match=MatchValue(value=user_id))]
+        if speaker is not None:
+            must_conditions.append(
+                FieldCondition(key="metadata.speaker", match=MatchValue(value=speaker))
+            )
+        if session_id is not None:
+            must_conditions.append(
+                FieldCondition(key="session_id", match=MatchValue(value=session_id))
+            )
+
         facts: list[MemoryFact] = []
         offset = None
         while True:
             results, next_offset = await self._client.scroll(
                 collection_name=self._collection_name,
-                scroll_filter=Filter(
-                    must=[
-                        FieldCondition(key="user_id", match=MatchValue(value=user_id))
-                    ]
-                ),
+                scroll_filter=Filter(must=must_conditions),
                 offset=offset,
                 limit=100,
             )
@@ -178,3 +189,8 @@ class QdrantMemoryStore(AbstractMemoryStore):
             offset = next_offset
         facts.sort(key=lambda f: f.created_at, reverse=True)
         return facts
+
+    async def list_all(self, user_id: str) -> list[MemoryFact]:
+        """Return all facts for a user, ordered by created_at descending."""
+        return await self.list(user_id=user_id)
+

@@ -1,6 +1,9 @@
 """Tests for the abstract memory store contract using an in-memory fake."""
 
+from __future__ import annotations
+
 from datetime import UTC, datetime
+
 
 import pytest
 
@@ -49,11 +52,25 @@ class FakeMemoryStore(AbstractMemoryStore):
         if fact is not None and fact.user_id == user_id:
             del self._facts[memory_id]
 
-    async def list_all(self, user_id: str) -> list[MemoryFact]:
-        """Return all facts for a user, ordered by created_at descending."""
+    async def list(
+        self,
+        user_id: str,
+        speaker: str | None = None,
+        session_id: str | None = None,
+    ) -> list[MemoryFact]:
+        """Return facts for a user, optionally filtered by speaker or session_id."""
         facts = [f for f in self._facts.values() if f.user_id == user_id]
+        if speaker is not None:
+            facts = [f for f in facts if f.metadata.get("speaker") == speaker]
+        if session_id is not None:
+            facts = [f for f in facts if f.session_id == session_id]
         facts.sort(key=lambda f: f.created_at, reverse=True)
         return facts
+
+    async def list_all(self, user_id: str) -> list[MemoryFact]:
+        """Return all facts for a user, ordered by created_at descending."""
+        return await self.list(user_id=user_id)
+
 
 
 @pytest.fixture
@@ -206,4 +223,29 @@ async def test_fact_metadata_survives_store_roundtrip(store: FakeMemoryStore) ->
     assert retrieved.metadata == metadata
     payload = fact.to_qdrant_payload()
     assert payload["metadata"] == metadata
+
+
+async def test_list_filters_by_speaker_and_session_id(
+    store: FakeMemoryStore,
+) -> None:
+    fact1 = _make_fact(user_id="u1", content="f1", metadata={"speaker": "Alice"}, session_id="s1")
+    fact2 = _make_fact(user_id="u1", content="f2", metadata={"speaker": "Bob"}, session_id="s1")
+    fact3 = _make_fact(user_id="u1", content="f3", metadata={"speaker": "Alice"}, session_id="s2")
+    fact4 = _make_fact(user_id="u2", content="f4", metadata={"speaker": "Alice"}, session_id="s1")
+
+    await store.upsert(fact1)
+    await store.upsert(fact2)
+    await store.upsert(fact3)
+    await store.upsert(fact4)
+
+    # Filter by user_id and speaker
+    res_speaker = await store.list(user_id="u1", speaker="Alice")
+    assert len(res_speaker) == 2
+    assert {f.content for f in res_speaker} == {"f1", "f3"}
+
+    # Filter by user_id, speaker, and session_id
+    res_both = await store.list(user_id="u1", speaker="Alice", session_id="s1")
+    assert len(res_both) == 1
+    assert res_both[0].content == "f1"
+
 

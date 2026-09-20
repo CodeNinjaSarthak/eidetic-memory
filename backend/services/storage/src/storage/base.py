@@ -1,6 +1,9 @@
 """Abstract base class defining the memory store contract."""
 
+from __future__ import annotations
+
 from abc import ABC, abstractmethod
+
 
 from storage.models import MemoryFact
 
@@ -39,5 +42,15 @@ class AbstractMemoryStore(ABC):
         """Delete a fact by id. No-op if the fact does not exist."""
 
     @abstractmethod
+    async def list(
+        self,
+        user_id: str,
+        speaker: str | None = None,
+        session_id: str | None = None,
+    ) -> list[MemoryFact]:
+        """Return facts for a user, optionally filtered by speaker or session_id."""
+
+    @abstractmethod
     async def list_all(self, user_id: str) -> list[MemoryFact]:
         """Return all facts for a user, ordered by created_at descending."""
+
