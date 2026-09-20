@@ -578,3 +578,61 @@ async def test_update_operation_preserves_existing_metadata() -> None:
     assert store.facts["fact-1"].content == "User works at Google"
     assert store.facts["fact-1"].metadata == existing_meta
 
+
+@pytest.mark.asyncio
+async def test_add_operation_stores_source_message_ids() -> None:
+    llm = FakeLLMService(
+        extraction_response={"facts": ["User likes pottery"]},
+        batch_evolution_response={
+            "memory": [{"event": "ADD", "text": "User likes pottery"}]
+        },
+    )
+    manager, _, store = _build_manager(llm)
+
+    pair = _make_pair()
+    pair.current.id = "D5:4"
+
+    results = await manager.add_memory(pair, user_id=_USER_ID, session_id=_SESSION_ID)
+
+    assert len(results) == 1
+    assert results[0].source_message_ids == ["D5:4"]
+    assert store.facts[results[0].id].source_message_ids == ["D5:4"]
+
+
+@pytest.mark.asyncio
+async def test_update_operation_preserves_existing_source_message_ids() -> None:
+    store = FakeMemoryStore()
+    existing = MemoryFact(
+        id="fact-10",
+        user_id=_USER_ID,
+        content="User plays guitar",
+        source_message_ids=["D1:12"],
+    )
+    store._facts["fact-10"] = existing
+    store.search_results = [existing]
+
+    llm = FakeLLMService(
+        extraction_response={"facts": ["User plays acoustic guitar"]},
+        batch_evolution_response={
+            "memory": [
+                {
+                    "event": "UPDATE",
+                    "id": "0",
+                    "text": "User plays acoustic guitar",
+                    "old_memory": "User plays guitar",
+                }
+            ]
+        },
+    )
+    manager, _, _ = _build_manager(llm, store=store)
+
+    pair = _make_pair()
+    pair.current.id = "D3:15"
+
+    results = await manager.add_memory(pair, user_id=_USER_ID)
+
+    assert len(results) == 1
+    assert store.facts["fact-10"].content == "User plays acoustic guitar"
+    assert store.facts["fact-10"].source_message_ids == ["D1:12"]
+
+

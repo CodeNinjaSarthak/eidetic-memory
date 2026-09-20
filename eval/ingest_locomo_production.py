@@ -378,6 +378,7 @@ async def main() -> None:
                         )
 
                     current = Message(
+                        id=session_turns[i]["dia_id"],
                         user_id=turn_user_id,
                         session_id=session_id,
                         role="user",

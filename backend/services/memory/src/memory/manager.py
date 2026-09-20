@@ -161,6 +161,7 @@ class MemoryManager:
                     session_id=session_id,
                     content=candidate,
                     embedding=embedding,
+                    source_message_ids=[pair.current.id] if pair.current and pair.current.id else [],
                     metadata=metadata,
                 )
                 await self._store.upsert(fact)
