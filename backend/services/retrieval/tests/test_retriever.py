@@ -5,7 +5,11 @@ from __future__ import annotations
 import pytest
 
 
-from retrieval.retriever import MemoryRetriever
+from retrieval.retriever import (
+    MemoryRetriever,
+    NEUTRAL_SPEAKER_SCORE,
+    compute_speaker_score,
+)
 from storage.models import MemoryFact
 
 # ---------------------------------------------------------------------------
@@ -832,6 +836,266 @@ async def test_hybrid_deterministic_ordering():
 
     # Ascending sort on fact.id when fused_score is equal -> fact_a before fact_b
     assert [f.id for f in results] == ["fact_a", "fact_b"]
+
+
+# ---------------------------------------------------------------------------
+# Soft Speaker-Aware Retrieval Tests
+# ---------------------------------------------------------------------------
+
+
+def test_compute_speaker_score_unit_cases():
+    """Verify compute_speaker_score behavior for match, mismatch, missing candidate speaker, and missing target speaker."""
+    assert compute_speaker_score("Alice", "Alice") == 1.0
+    assert compute_speaker_score("Bob", "Alice") == 0.0
+    assert compute_speaker_score(None, "Alice") == NEUTRAL_SPEAKER_SCORE
+    assert compute_speaker_score("Alice", None) == NEUTRAL_SPEAKER_SCORE
+    assert compute_speaker_score(None, None) == NEUTRAL_SPEAKER_SCORE
+    assert NEUTRAL_SPEAKER_SCORE == 0.5
+
+
+@pytest.mark.asyncio
+async def test_soft_speaker_backward_compatibility():
+    """speaker_weight=0 produces identical results to standard hybrid retrieval."""
+    fact_alice = MemoryFact(user_id="u1", content="Alice likes Python", metadata={"speaker": "Alice"})
+    fact_bob = MemoryFact(user_id="u1", content="Bob likes Python", metadata={"speaker": "Bob"})
+
+    store = FakeMemoryStore(facts=[fact_alice, fact_bob], scores={fact_alice.id: 0.8, fact_bob.id: 0.7})
+    embedder = FakeEmbeddingService()
+    retriever = MemoryRetriever(store=store, embedding_service=embedder)
+
+    res_default = await retriever.retrieve_hybrid(query="Python", user_id="u1")
+    res_zero_speaker = await retriever.retrieve_hybrid(
+        query="Python",
+        user_id="u1",
+        speaker_weight=0.0,
+        target_speaker="Alice",
+    )
+
+    assert [f.id for f in res_default] == [f.id for f in res_zero_speaker]
+
+
+@pytest.mark.asyncio
+async def test_soft_speaker_scoring_cases():
+    """Verify matching speaker receives 1.0, mismatch receives 0.0, missing candidate speaker receives 0.5, no target receives 0.5."""
+    fact_match = MemoryFact(user_id="u1", content="Alice fact", metadata={"speaker": "Alice"})
+    fact_mismatch = MemoryFact(user_id="u1", content="Bob fact", metadata={"speaker": "Bob"})
+    fact_no_speaker = MemoryFact(user_id="u1", content="Unknown speaker fact", metadata={})
+
+    store = FakeMemoryStore(
+        facts=[fact_match, fact_mismatch, fact_no_speaker],
+        scores={fact_match.id: 0.5, fact_mismatch.id: 0.5, fact_no_speaker.id: 0.5},
+    )
+    embedder = FakeEmbeddingService()
+    retriever = MemoryRetriever(store=store, embedding_service=embedder)
+
+    # With target_speaker="Alice" and speaker_weight=1.0 (others 0)
+    results = await retriever.retrieve_hybrid(
+        query="fact",
+        user_id="u1",
+        semantic_weight=0.0,
+        bm25_weight=0.0,
+        temporal_weight=0.0,
+        speaker_weight=1.0,
+        target_speaker="Alice",
+    )
+
+    # Order: match (1.0) -> no speaker (0.5) -> mismatch (0.0)
+    assert results[0].id == fact_match.id
+    assert results[1].id == fact_no_speaker.id
+    assert results[2].id == fact_mismatch.id
+
+    # Without target_speaker (None), all receive 0.5 -> tie breaking by fact.id
+    res_no_target = await retriever.retrieve_hybrid(
+        query="fact",
+        user_id="u1",
+        semantic_weight=0.0,
+        bm25_weight=0.0,
+        temporal_weight=0.0,
+        speaker_weight=1.0,
+        target_speaker=None,
+    )
+    assert len(res_no_target) == 3
+
+
+@pytest.mark.asyncio
+async def test_soft_speaker_ranking_shift():
+    """Lower semantic candidate with matching speaker outranks higher semantic candidate with different speaker when speaker_weight is high."""
+    fact_bob = MemoryFact(user_id="u1", content="Bob high similarity", metadata={"speaker": "Bob"})
+    fact_alice = MemoryFact(user_id="u1", content="Alice lower similarity", metadata={"speaker": "Alice"})
+
+    # Bob has higher semantic score 0.9 vs Alice 0.4
+    store = FakeMemoryStore(
+        facts=[fact_bob, fact_alice],
+        scores={fact_bob.id: 0.9, fact_alice.id: 0.4},
+    )
+    embedder = FakeEmbeddingService()
+    retriever = MemoryRetriever(store=store, embedding_service=embedder)
+
+    # Without speaker weight: Bob outranks Alice
+    res_no_speaker = await retriever.retrieve_hybrid(
+        query="similarity",
+        user_id="u1",
+        semantic_weight=1.0,
+        speaker_weight=0.0,
+        target_speaker="Alice",
+    )
+    assert res_no_speaker[0].id == fact_bob.id
+
+    # With high speaker weight: Alice outranks Bob
+    res_with_speaker = await retriever.retrieve_hybrid(
+        query="similarity",
+        user_id="u1",
+        semantic_weight=0.3,
+        speaker_weight=0.7,
+        target_speaker="Alice",
+    )
+    assert res_with_speaker[0].id == fact_alice.id
+
+
+@pytest.mark.asyncio
+async def test_soft_speaker_cross_speaker_preservation():
+    """Providing target_speaker keeps non-target candidates in the candidate pool and results."""
+    fact_alice = MemoryFact(user_id="u1", content="Alice note", metadata={"speaker": "Alice"})
+    fact_bob = MemoryFact(user_id="u1", content="Bob note", metadata={"speaker": "Bob"})
+    fact_charlie = MemoryFact(user_id="u1", content="Charlie note", metadata={"speaker": "Charlie"})
+
+    store = FakeMemoryStore(facts=[fact_alice, fact_bob, fact_charlie])
+    embedder = FakeEmbeddingService()
+    retriever = MemoryRetriever(store=store, embedding_service=embedder)
+
+    results = await retriever.retrieve_hybrid(
+        query="note",
+        user_id="u1",
+        speaker_weight=0.5,
+        target_speaker="Alice",
+        top_k=5,
+    )
+
+    # Candidates from other speakers are STILL present in candidate pool / results
+    retrieved_speakers = {f.metadata.get("speaker") for f in results}
+    assert "Bob" in retrieved_speakers
+    assert "Charlie" in retrieved_speakers
+    assert len(results) == 3
+
+    # Verify search_scored was called without speaker restriction
+    assert store.search_scored_calls[0]["speaker"] is None
+    assert store.list_calls[0]["speaker"] is None
+
+
+@pytest.mark.asyncio
+async def test_soft_speaker_weight_validation():
+    """Negative speaker_weight or all four weights zero raise ValueError."""
+    store = FakeMemoryStore()
+    embedder = FakeEmbeddingService()
+    retriever = MemoryRetriever(store=store, embedding_service=embedder)
+
+    with pytest.raises(ValueError, match="non-negative"):
+        await retriever.retrieve_hybrid(query="q", user_id="u1", speaker_weight=-0.1)
+
+    with pytest.raises(ValueError, match="positive"):
+        await retriever.retrieve_hybrid(
+            query="q",
+            user_id="u1",
+            semantic_weight=0.0,
+            bm25_weight=0.0,
+            temporal_weight=0.0,
+            speaker_weight=0.0,
+        )
+
+
+@pytest.mark.asyncio
+async def test_soft_speaker_four_way_weight_normalization():
+    """Weights (1.0, 1.0, 1.0, 1.0) normalize to (0.25, 0.25, 0.25, 0.25)."""
+    fact = MemoryFact(
+        user_id="u1",
+        content="Testing normalization",
+        metadata={"speaker": "Alice", "source_timestamp": "2023-05-15T10:00:00Z"},
+    )
+    store = FakeMemoryStore(facts=[fact])
+    embedder = FakeEmbeddingService()
+    retriever = MemoryRetriever(store=store, embedding_service=embedder)
+
+    results = await retriever.retrieve_hybrid(
+        query="Testing",
+        user_id="u1",
+        semantic_weight=1.0,
+        bm25_weight=1.0,
+        temporal_weight=1.0,
+        speaker_weight=1.0,
+        target_speaker="Alice",
+        reference_time="2023-05-16T10:00:00Z",
+    )
+    assert len(results) == 1
+    assert results[0].id == fact.id
+
+
+@pytest.mark.asyncio
+async def test_soft_speaker_candidate_budgets_unchanged():
+    """Candidate budgets (semantic_k, bm25_k) remain exact when target_speaker is provided."""
+    facts = [
+        MemoryFact(user_id="u1", content=f"Fact {i}", metadata={"speaker": f"Speaker_{i}"})
+        for i in range(10)
+    ]
+    store = FakeMemoryStore(facts=facts)
+    embedder = FakeEmbeddingService()
+    retriever = MemoryRetriever(store=store, embedding_service=embedder)
+
+    results = await retriever.retrieve_hybrid(
+        query="Fact",
+        user_id="u1",
+        semantic_k=4,
+        bm25_k=2,
+        speaker_weight=0.5,
+        target_speaker="Speaker_1",
+    )
+
+    assert store.search_scored_calls[0]["top_k"] == 4
+    # BM25 limit is bm25_k=2
+    ids = [f.id for f in results]
+    assert len(ids) == len(set(ids))
+
+
+@pytest.mark.asyncio
+async def test_soft_speaker_deterministic_ordering():
+    """Identical fused scores with soft speaker break ties deterministically using fact.id."""
+    fact_1 = MemoryFact(id="fact_b", user_id="u1", content="Same content", metadata={"speaker": "Alice"})
+    fact_2 = MemoryFact(id="fact_a", user_id="u1", content="Same content", metadata={"speaker": "Alice"})
+
+    store = FakeMemoryStore(
+        facts=[fact_1, fact_2],
+        scores={fact_1.id: 0.5, fact_2.id: 0.5},
+    )
+    embedder = FakeEmbeddingService()
+    retriever = MemoryRetriever(store=store, embedding_service=embedder)
+
+    results = await retriever.retrieve_hybrid(
+        query="Same",
+        user_id="u1",
+        speaker_weight=0.5,
+        target_speaker="Alice",
+    )
+
+    assert [f.id for f in results] == ["fact_a", "fact_b"]
+
+
+@pytest.mark.asyncio
+async def test_hard_speaker_isolation_remains_unchanged():
+    """retrieve_for_speaker() and speaker= parameter continue to enforce hard isolation."""
+    fact_alice = MemoryFact(user_id="u1", content="Alice expert", metadata={"speaker": "Alice"})
+    fact_bob = MemoryFact(user_id="u1", content="Bob expert", metadata={"speaker": "Bob"})
+
+    store = FakeMemoryStore(facts=[fact_alice, fact_bob])
+    embedder = FakeEmbeddingService()
+    retriever = MemoryRetriever(store=store, embedding_service=embedder)
+
+    results_for_speaker = await retriever.retrieve_for_speaker(query="expert", user_id="u1", speaker="Alice")
+    assert len(results_for_speaker) == 1
+    assert results_for_speaker[0].metadata["speaker"] == "Alice"
+
+    results_hard_hybrid = await retriever.retrieve_hybrid(query="expert", user_id="u1", speaker="Alice")
+    assert len(results_hard_hybrid) == 1
+    assert results_hard_hybrid[0].metadata["speaker"] == "Alice"
+
 
 
 

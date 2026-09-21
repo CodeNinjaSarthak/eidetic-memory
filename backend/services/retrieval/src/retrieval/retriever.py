@@ -18,6 +18,20 @@ logger = logging.getLogger(__name__)
 
 RetrievalMode = Literal["flat", "speaker"]
 
+NEUTRAL_SPEAKER_SCORE: float = 0.5
+
+
+def compute_speaker_score(
+    candidate_speaker: str | None,
+    target_speaker: str | None,
+) -> float:
+    """Compute soft speaker relevance score (1.0 for match, 0.0 for mismatch, 0.5 for neutral/missing)."""
+    if target_speaker is None or candidate_speaker is None:
+        return NEUTRAL_SPEAKER_SCORE
+    if candidate_speaker == target_speaker:
+        return 1.0
+    return 0.0
+
 
 @dataclass
 class _FusedCandidate:
@@ -28,6 +42,7 @@ class _FusedCandidate:
     semantic_score: float = 0.0
     bm25_score: float = 0.0
     temporal_score: float = 0.0
+    speaker_score: float = 0.0
     normalized_semantic_score: float = 0.0
     normalized_bm25_score: float = 0.0
     fused_score: float = 0.0
@@ -315,9 +330,11 @@ class MemoryRetriever:
         semantic_weight: float = 0.5,
         bm25_weight: float = 0.5,
         temporal_weight: float = 0.0,
+        speaker_weight: float = 0.0,
+        target_speaker: str | None = None,
         reference_time: datetime | str | None = None,
     ) -> list[MemoryFact]:
-        """Perform hybrid (semantic + BM25 + temporal) retrieval with candidate score fusion.
+        """Perform hybrid (semantic + BM25 + temporal + soft speaker) retrieval with candidate score fusion.
 
         Args:
             query: Natural language search query.
@@ -325,24 +342,34 @@ class MemoryRetriever:
             top_k: Final top-K candidates to return (defaults to self._top_k).
             semantic_k: Raw candidate budget for semantic branch.
             bm25_k: Raw candidate budget for BM25 branch.
-            speaker: Optional speaker filter applied to both branches.
+            speaker: Optional hard speaker filter applied to both branches.
             semantic_weight: Weight for semantic similarity score.
             bm25_weight: Weight for BM25 score.
             temporal_weight: Weight for temporal relevance score.
+            speaker_weight: Weight for soft speaker relevance score.
+            target_speaker: Query-side target speaker for soft speaker scoring.
             reference_time: Explicit session/conversation reference datetime.
 
         Returns:
             List of MemoryFact objects up to top_k, ordered by fused retrieval score.
         """
-        if semantic_weight < 0 or bm25_weight < 0 or temporal_weight < 0:
+        if (
+            semantic_weight < 0
+            or bm25_weight < 0
+            or temporal_weight < 0
+            or speaker_weight < 0
+        ):
             raise ValueError("Retrieval weights must be non-negative")
-        total_weight = semantic_weight + bm25_weight + temporal_weight
+        total_weight = (
+            semantic_weight + bm25_weight + temporal_weight + speaker_weight
+        )
         if total_weight <= 0:
             raise ValueError("At least one retrieval weight must be positive")
 
         norm_sem_weight = semantic_weight / total_weight
         norm_bm25_weight = bm25_weight / total_weight
         norm_temporal_weight = temporal_weight / total_weight
+        norm_speaker_weight = speaker_weight / total_weight
 
         effective_top_k = top_k if top_k is not None else self._top_k
         effective_semantic_k = semantic_k if semantic_k is not None else effective_top_k
@@ -412,10 +439,21 @@ class MemoryRetriever:
                 reference_time=reference_time,
             )
 
+            cand_speaker = (
+                cand.fact.metadata.get("speaker")
+                if isinstance(cand.fact.metadata, dict)
+                else None
+            )
+            cand.speaker_score = compute_speaker_score(
+                candidate_speaker=cand_speaker,
+                target_speaker=target_speaker,
+            )
+
             cand.fused_score = (
                 norm_sem_weight * cand.normalized_semantic_score
                 + norm_bm25_weight * cand.normalized_bm25_score
                 + norm_temporal_weight * cand.temporal_score
+                + norm_speaker_weight * cand.speaker_score
             )
 
         sorted_candidates = sorted(
