@@ -598,10 +598,241 @@ async def test_hybrid_weight_validation():
     with pytest.raises(ValueError, match="non-negative"):
         await retriever.retrieve_hybrid(query="q", user_id="u1", bm25_weight=-0.5)
 
+    with pytest.raises(ValueError, match="non-negative"):
+        await retriever.retrieve_hybrid(query="q", user_id="u1", temporal_weight=-0.2)
+
     with pytest.raises(ValueError, match="positive"):
         await retriever.retrieve_hybrid(
-            query="q", user_id="u1", semantic_weight=0.0, bm25_weight=0.0
+            query="q", user_id="u1", semantic_weight=0.0, bm25_weight=0.0, temporal_weight=0.0
         )
+
+
+@pytest.mark.asyncio
+async def test_hybrid_temporal_weight_zero_reproduces_semantic_bm25():
+    """Setting temporal_weight=0.0 reproduces exact semantic+BM25 results."""
+    fact_a = MemoryFact(user_id="u1", content="Python coding tips", metadata={"source_timestamp": "2023-05-01T10:00:00Z"})
+    fact_b = MemoryFact(user_id="u1", content="Python web frameworks", metadata={"source_timestamp": "2023-05-15T10:00:00Z"})
+
+    store = FakeMemoryStore(facts=[fact_a, fact_b], scores={fact_a.id: 0.9, fact_b.id: 0.2})
+    embedder = FakeEmbeddingService()
+    retriever = MemoryRetriever(store=store, embedding_service=embedder)
+
+    ref_time = "2023-05-16T12:00:00Z"
+    query = "Python yesterday"
+
+    res_default = await retriever.retrieve_hybrid(
+        query=query, user_id="u1", semantic_weight=0.5, bm25_weight=0.5
+    )
+    res_zero_temp = await retriever.retrieve_hybrid(
+        query=query,
+        user_id="u1",
+        semantic_weight=0.5,
+        bm25_weight=0.5,
+        temporal_weight=0.0,
+        reference_time=ref_time,
+    )
+
+    assert [f.id for f in res_default] == [f.id for f in res_zero_temp]
+
+
+@pytest.mark.asyncio
+async def test_hybrid_temporal_only_retrieval():
+    """When semantic_weight=bm25_weight=0 and temporal_weight>0, facts are ordered purely by temporal relevance."""
+    ref_time = "2023-05-16T12:00:00Z"  # yesterday is May 15
+    fact_recent = MemoryFact(
+        user_id="u1",
+        content="Meeting notes",
+        metadata={"source_timestamp": "2023-05-15T10:00:00Z"},  # Matches "yesterday" -> score 1.0
+    )
+    fact_old = MemoryFact(
+        user_id="u1",
+        content="Meeting notes old",
+        metadata={"source_timestamp": "2020-01-01T10:00:00Z"},  # Far away -> score ~0.0
+    )
+
+    # Put fact_old first in semantic order (score 0.9 vs 0.1)
+    store = FakeMemoryStore(facts=[fact_old, fact_recent], scores={fact_old.id: 0.9, fact_recent.id: 0.1})
+    embedder = FakeEmbeddingService()
+    retriever = MemoryRetriever(store=store, embedding_service=embedder)
+
+    results = await retriever.retrieve_hybrid(
+        query="what were the meeting notes yesterday?",
+        user_id="u1",
+        semantic_weight=0.0,
+        bm25_weight=0.0,
+        temporal_weight=1.0,
+        reference_time=ref_time,
+    )
+
+    assert results[0].id == fact_recent.id
+    assert results[1].id == fact_old.id
+
+
+@pytest.mark.asyncio
+async def test_hybrid_temporal_score_changes_ranking():
+    """Temporal weight > 0 shifts ranking when a lower-semantic fact matches query temporal anchor."""
+    ref_time = "2023-05-16T12:00:00Z"
+    # fact_a has high semantic score (0.9), but timestamp is old (2020)
+    fact_a = MemoryFact(
+        user_id="u1",
+        content="Project discussion 2020",
+        metadata={"source_timestamp": "2020-01-01T10:00:00Z"},
+    )
+    # fact_b has lower semantic score (0.5), but matches yesterday (2023-05-15)
+    fact_b = MemoryFact(
+        user_id="u1",
+        content="Project discussion yesterday",
+        metadata={"source_timestamp": "2023-05-15T10:00:00Z"},
+    )
+
+    store = FakeMemoryStore(facts=[fact_a, fact_b], scores={fact_a.id: 0.9, fact_b.id: 0.5})
+    embedder = FakeEmbeddingService()
+    retriever = MemoryRetriever(store=store, embedding_service=embedder)
+
+    # Without temporal weight: fact_a is top
+    res_no_temp = await retriever.retrieve_hybrid(
+        query="Project discussion yesterday",
+        user_id="u1",
+        semantic_weight=0.8,
+        bm25_weight=0.2,
+        temporal_weight=0.0,
+        reference_time=ref_time,
+    )
+    assert res_no_temp[0].id == fact_a.id
+
+    # With high temporal weight: fact_b moves to top
+    res_temp = await retriever.retrieve_hybrid(
+        query="Project discussion yesterday",
+        user_id="u1",
+        semantic_weight=0.2,
+        bm25_weight=0.1,
+        temporal_weight=0.7,
+        reference_time=ref_time,
+    )
+    assert res_temp[0].id == fact_b.id
+
+
+@pytest.mark.asyncio
+async def test_hybrid_missing_source_timestamp_receives_neutral_score():
+    """Candidates missing source_timestamp receive neutral temporal score (0.5)."""
+    ref_time = "2023-05-16T12:00:00Z"
+    fact_no_ts = MemoryFact(user_id="u1", content="Fact without timestamp", metadata={})
+    fact_match_ts = MemoryFact(
+        user_id="u1",
+        content="Fact with matching timestamp",
+        metadata={"source_timestamp": "2023-05-15T10:00:00Z"},  # score 1.0
+    )
+
+    store = FakeMemoryStore(
+        facts=[fact_no_ts, fact_match_ts],
+        scores={fact_no_ts.id: 0.5, fact_match_ts.id: 0.5},
+    )
+    embedder = FakeEmbeddingService()
+    retriever = MemoryRetriever(store=store, embedding_service=embedder)
+
+    results = await retriever.retrieve_hybrid(
+        query="Fact yesterday",
+        user_id="u1",
+        semantic_weight=0.0,
+        bm25_weight=0.0,
+        temporal_weight=1.0,
+        reference_time=ref_time,
+    )
+
+    # fact_match_ts (score 1.0) comes before fact_no_ts (neutral score 0.5)
+    assert results[0].id == fact_match_ts.id
+    assert results[1].id == fact_no_ts.id
+
+
+@pytest.mark.asyncio
+async def test_hybrid_weights_normalized_correctly():
+    """Weights (2.0, 3.0, 5.0) normalize to (0.2, 0.3, 0.5) and fuse correctly."""
+    ref_time = "2023-05-16T12:00:00Z"
+    fact_a = MemoryFact(
+        user_id="u1",
+        content="Alpha query test",
+        metadata={"source_timestamp": "2023-05-15T10:00:00Z"},
+    )
+    fact_b = MemoryFact(
+        user_id="u1",
+        content="Beta query test",
+        metadata={"source_timestamp": "2020-01-01T10:00:00Z"},
+    )
+
+    store = FakeMemoryStore(
+        facts=[fact_a, fact_b],
+        scores={fact_a.id: 0.8, fact_b.id: 0.2},
+    )
+    embedder = FakeEmbeddingService()
+    retriever = MemoryRetriever(store=store, embedding_service=embedder)
+
+    # Weights 2, 3, 5 total 10 -> normalized 0.2, 0.3, 0.5
+    results = await retriever.retrieve_hybrid(
+        query="query test yesterday",
+        user_id="u1",
+        semantic_weight=2.0,
+        bm25_weight=3.0,
+        temporal_weight=5.0,
+        reference_time=ref_time,
+    )
+    assert results[0].id == fact_a.id
+
+
+@pytest.mark.asyncio
+async def test_hybrid_candidate_budgets_and_deduplication_with_temporal():
+    """Candidate budgets (semantic_k, bm25_k) and deduplication remain exact when temporal_weight > 0."""
+    facts = [
+        MemoryFact(
+            user_id="u1",
+            content=f"Fact number {i}",
+            metadata={"source_timestamp": f"2023-05-{(i%28)+1:02d}T10:00:00Z"},
+        )
+        for i in range(10)
+    ]
+
+    store = FakeMemoryStore(facts=facts)
+    embedder = FakeEmbeddingService()
+    retriever = MemoryRetriever(store=store, embedding_service=embedder)
+
+    results = await retriever.retrieve_hybrid(
+        query="Fact 2023",
+        user_id="u1",
+        semantic_k=3,
+        bm25_k=2,
+        temporal_weight=0.5,
+        reference_time="2023-05-30T00:00:00Z",
+    )
+
+    assert store.search_scored_calls[0]["top_k"] == 3
+    # Check deduplication: unique fact IDs only
+    ids = [f.id for f in results]
+    assert len(ids) == len(set(ids))
+
+
+@pytest.mark.asyncio
+async def test_hybrid_deterministic_ordering():
+    """Identical fused scores break ties deterministically using fact.id."""
+    fact_1 = MemoryFact(id="fact_b", user_id="u1", content="Same content")
+    fact_2 = MemoryFact(id="fact_a", user_id="u1", content="Same content")
+
+    store = FakeMemoryStore(
+        facts=[fact_1, fact_2],
+        scores={fact_1.id: 0.5, fact_2.id: 0.5},
+    )
+    embedder = FakeEmbeddingService()
+    retriever = MemoryRetriever(store=store, embedding_service=embedder)
+
+    results = await retriever.retrieve_hybrid(
+        query="Same",
+        user_id="u1",
+        semantic_weight=0.5,
+        bm25_weight=0.5,
+        temporal_weight=0.0,
+    )
+
+    # Ascending sort on fact.id when fused_score is equal -> fact_a before fact_b
+    assert [f.id for f in results] == ["fact_a", "fact_b"]
+
 
 
 

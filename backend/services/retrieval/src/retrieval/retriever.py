@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 import asyncio
+from datetime import datetime
 import logging
 import time
 
@@ -7,6 +8,7 @@ import httpx
 
 from llm.embeddings.base import AbstractEmbeddingService
 from retrieval.bm25 import BM25Index, BM25SearchResult
+from retrieval.temporal import compute_session_temporal_score
 from storage.base import AbstractMemoryStore
 from storage.models import MemoryFact, MemorySearchResult
 
@@ -25,6 +27,7 @@ class _FusedCandidate:
     fact: MemoryFact
     semantic_score: float = 0.0
     bm25_score: float = 0.0
+    temporal_score: float = 0.0
     normalized_semantic_score: float = 0.0
     normalized_bm25_score: float = 0.0
     fused_score: float = 0.0
@@ -311,8 +314,10 @@ class MemoryRetriever:
         speaker: str | None = None,
         semantic_weight: float = 0.5,
         bm25_weight: float = 0.5,
+        temporal_weight: float = 0.0,
+        reference_time: datetime | str | None = None,
     ) -> list[MemoryFact]:
-        """Perform hybrid (semantic + BM25) retrieval with candidate score fusion.
+        """Perform hybrid (semantic + BM25 + temporal) retrieval with candidate score fusion.
 
         Args:
             query: Natural language search query.
@@ -323,18 +328,21 @@ class MemoryRetriever:
             speaker: Optional speaker filter applied to both branches.
             semantic_weight: Weight for semantic similarity score.
             bm25_weight: Weight for BM25 score.
+            temporal_weight: Weight for temporal relevance score.
+            reference_time: Explicit session/conversation reference datetime.
 
         Returns:
             List of MemoryFact objects up to top_k, ordered by fused retrieval score.
         """
-        if semantic_weight < 0 or bm25_weight < 0:
+        if semantic_weight < 0 or bm25_weight < 0 or temporal_weight < 0:
             raise ValueError("Retrieval weights must be non-negative")
-        total_weight = semantic_weight + bm25_weight
+        total_weight = semantic_weight + bm25_weight + temporal_weight
         if total_weight <= 0:
             raise ValueError("At least one retrieval weight must be positive")
 
         norm_sem_weight = semantic_weight / total_weight
         norm_bm25_weight = bm25_weight / total_weight
+        norm_temporal_weight = temporal_weight / total_weight
 
         effective_top_k = top_k if top_k is not None else self._top_k
         effective_semantic_k = semantic_k if semantic_k is not None else effective_top_k
@@ -398,9 +406,16 @@ class MemoryRetriever:
                 )
 
         for cand in candidates.values():
+            cand.temporal_score = compute_session_temporal_score(
+                fact_or_timestamp=cand.fact,
+                query_or_anchor=query,
+                reference_time=reference_time,
+            )
+
             cand.fused_score = (
                 norm_sem_weight * cand.normalized_semantic_score
                 + norm_bm25_weight * cand.normalized_bm25_score
+                + norm_temporal_weight * cand.temporal_score
             )
 
         sorted_candidates = sorted(
