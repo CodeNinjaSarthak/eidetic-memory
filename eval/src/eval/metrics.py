@@ -159,6 +159,7 @@ def evaluate_retrieval_query(
     """
     memories = retrieval_result.memories
     retrieved_memory_ids = [m.id for m in memories]
+    final_retrieved_memory_ids = [m.id for m in retrieval_result.final_memories]
 
     retrieved_source_message_ids: list[str] = []
     missing_provenance_count = 0
@@ -198,6 +199,7 @@ def evaluate_retrieval_query(
         gold_evidence_ids=gold_evidence_ids,
         retrieved_memory_ids=retrieved_memory_ids,
         retrieved_source_message_ids=retrieved_source_message_ids,
+        final_retrieved_memory_ids=final_retrieved_memory_ids,
         recall_at_5=hit_5,
         recall_at_10=hit_10,
         recall_at_20=hit_20,

@@ -21,7 +21,11 @@ class Settings(BaseSettings):
     )
 
     # LLM Provider
-    llm_provider: Literal["claude", "gemini", "azure", "groq", "openai"] = "azure"
+    llm_provider: Literal["claude", "gemini", "azure", "groq", "openai", "ollama"] = "azure"
+
+    # Ollama
+    ollama_base_url: str = "http://localhost:11434"
+    ollama_model: str = "qwen3.5:4b"
 
     # Claude
     anthropic_api_key: SecretStr | None = None
@@ -115,24 +119,25 @@ class Settings(BaseSettings):
                 f"(got {self.embedding_dimension})"
             )
 
-        if self.embedding_provider == "azure":
-            missing = [
-                name
-                for name, val in [
-                    ("azure_openai_api_key", self.azure_openai_api_key),
-                    ("azure_openai_endpoint", self.azure_openai_endpoint),
+        if self.llm_provider != "ollama":
+            if self.embedding_provider == "azure":
+                missing = [
+                    name
+                    for name, val in [
+                        ("azure_openai_api_key", self.azure_openai_api_key),
+                        ("azure_openai_endpoint", self.azure_openai_endpoint),
+                    ]
+                    if not val
                 ]
-                if not val
-            ]
-            if missing:
-                raise ValueError(
-                    f"embedding_provider='azure' requires: azure_openai_api_key, "
-                    f"azure_openai_endpoint. Missing: {', '.join(missing)}"
-                )
+                if missing:
+                    raise ValueError(
+                        f"embedding_provider='azure' requires: azure_openai_api_key, "
+                        f"azure_openai_endpoint. Missing: {', '.join(missing)}"
+                    )
 
-        if self.embedding_provider == "openai" and not self.openai_api_key:
-            raise ValueError(
-                "openai_api_key is required when embedding_provider is 'openai'"
-            )
+            if self.embedding_provider == "openai" and not self.openai_api_key:
+                raise ValueError(
+                    "openai_api_key is required when embedding_provider is 'openai'"
+                )
 
         return self

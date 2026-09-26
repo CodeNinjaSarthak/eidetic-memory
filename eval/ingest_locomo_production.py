@@ -49,6 +49,7 @@ from llm.generation.base import LLMError  # noqa: E402
 from llm.generation.claude import ClaudeService  # noqa: E402
 from llm.generation.gemini import GeminiService  # noqa: E402
 from llm.generation.groq import GroqService  # noqa: E402
+from llm.generation.ollama import OllamaService  # noqa: E402
 from llm.generation.openai_service import OpenAIService  # noqa: E402
 from memory.manager import MemoryManager  # noqa: E402
 from memory.models.conversation import ConversationPair, Message  # noqa: E402
@@ -207,6 +208,11 @@ def _build_llm_service(settings: Settings):
             return OpenAIService(
                 api_key=settings.openai_api_key.get_secret_value(),
                 model=settings.openai_model,
+            )
+        case "ollama":
+            return OllamaService(
+                base_url=settings.ollama_base_url,
+                model=settings.ollama_model,
             )
 
 

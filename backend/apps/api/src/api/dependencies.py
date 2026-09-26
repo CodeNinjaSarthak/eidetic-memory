@@ -14,6 +14,7 @@ from llm.generation.base import AbstractLLMService
 from llm.generation.claude import ClaudeService
 from llm.generation.gemini import GeminiService
 from llm.generation.groq import GroqService
+from llm.generation.ollama import OllamaService
 from llm.generation.openai_service import OpenAIService
 from memory.manager import MemoryManager
 from retrieval.retriever import MemoryRetriever
@@ -74,6 +75,11 @@ def _build_llm_service(settings: Settings) -> AbstractLLMService:
             return OpenAIService(
                 api_key=settings.openai_api_key.get_secret_value(),
                 model=settings.openai_model,
+            )
+        case "ollama":
+            return OllamaService(
+                base_url=settings.ollama_base_url,
+                model=settings.ollama_model,
             )
 
 

@@ -387,3 +387,77 @@ def test_reranker_metadata_is_recorded():
 
     assert eval_res.reranked is True
     assert eval_res.reranker_candidate_count == 30
+
+
+# 19. Hard and Soft mode execution in ExperimentRunner
+@pytest.mark.asyncio
+async def test_runner_hard_and_soft_mode_execution():
+    qa_entry = {
+        "question_id": "q1",
+        "category": 1,
+        "question": "What did Alice say?",
+        "sample_id": "sample-1",
+        "gold_evidence_ids": ["D1:1", "D2:2"],
+        "turn_speaker_map": {"D1:1": "Alice", "D2:2": "Bob"},
+    }
+    fact_a = _make_fact("m1", ["D1:1"])
+    fact_a.metadata = {"speaker": "Alice"}
+    fact_b = _make_fact("m2", ["D2:2"])
+    fact_b.metadata = {"speaker": "Bob"}
+
+    mock_retriever = AsyncMock()
+    mock_retriever.retrieve_with_config.return_value = RetrievalResult(
+        memories=[fact_a, fact_b],
+        retrieval_mode="hard",
+        candidate_count=2,
+        top_k=10,
+    )
+
+    runner_hard = ExperimentRunner(ExperimentConfig(retrieval_mode="hard"))
+    results, agg = await runner_hard.run_evaluation([qa_entry], mock_retriever)
+
+    assert len(results) == 1
+    call_args = mock_retriever.retrieve_with_config.call_args[1]
+    cfg = call_args["config"]
+    assert cfg.mode == "hard"
+    assert set(cfg.hard_speakers) == {"Alice", "Bob"}
+
+    runner_soft = ExperimentRunner(ExperimentConfig(retrieval_mode="soft"))
+    mock_retriever.retrieve_with_config.return_value.retrieval_mode = "soft"
+    results, agg = await runner_soft.run_evaluation([qa_entry], mock_retriever)
+
+    call_args = mock_retriever.retrieve_with_config.call_args[1]
+    cfg = call_args["config"]
+    assert cfg.mode == "soft"
+    assert set(cfg.soft_speakers) == {"Alice", "Bob"}
+
+
+# 20. Evaluation horizon computes Recall through K=100 from 100 memories when top_k=10
+def test_evaluation_metrics_k_100_horizon():
+    # 100 memories, gold evidence is at position 25
+    memories = [_make_fact(f"m_{i}", [f"D1:{i}"]) for i in range(1, 101)]
+    gold = ["D1:25"]
+
+    ret_res = RetrievalResult(
+        memories=memories,
+        retrieval_mode="flat",
+        candidate_count=100,
+        top_k=10,
+    )
+
+    eval_res = evaluate_retrieval_query(
+        question_id="q1",
+        category=1,
+        gold_evidence_ids=gold,
+        retrieval_result=ret_res,
+    )
+
+    # Gold at rank 25 -> Hit@5 = 0, Hit@10 = 0, Hit@20 = 0, Hit@30 = 1, Hit@50 = 1, Hit@100 = 1
+    assert eval_res.recall_at_5 == 0.0
+    assert eval_res.recall_at_10 == 0.0
+    assert eval_res.recall_at_20 == 0.0
+    assert eval_res.recall_at_30 == 1.0
+    assert eval_res.recall_at_50 == 1.0
+    assert eval_res.recall_at_100 == 1.0
+    assert eval_res.final_retrieved_memory_ids == [f"m_{i}" for i in range(1, 11)]
+

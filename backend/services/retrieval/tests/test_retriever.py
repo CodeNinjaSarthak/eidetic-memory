@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 import pytest
 
 
+from retrieval.config import RetrievalConfig
 from retrieval.retriever import (
     MemoryRetriever,
     NEUTRAL_SPEAKER_SCORE,
@@ -53,7 +56,7 @@ class FakeMemoryStore(AbstractMemoryStore):
         user_id: str,
         query_embedding: list[float],
         top_k: int = 10,
-        speaker: str | None = None,
+        speaker: str | Sequence[str] | None = None,
         session_id: str | None = None,
     ) -> list[MemoryFact]:
         self.search_calls.append(
@@ -67,7 +70,11 @@ class FakeMemoryStore(AbstractMemoryStore):
         )
         facts = [f for f in self._facts if f.user_id == user_id]
         if speaker is not None:
-            facts = [f for f in facts if f.metadata.get("speaker") == speaker]
+            if isinstance(speaker, (list, tuple, set)):
+                spk_set = set(speaker)
+                facts = [f for f in facts if f.metadata.get("speaker") in spk_set]
+            else:
+                facts = [f for f in facts if f.metadata.get("speaker") == speaker]
         if session_id is not None:
             facts = [f for f in facts if f.session_id == session_id]
         return facts[:top_k]
@@ -77,7 +84,7 @@ class FakeMemoryStore(AbstractMemoryStore):
         user_id: str,
         query_embedding: list[float],
         top_k: int = 10,
-        speaker: str | None = None,
+        speaker: str | Sequence[str] | None = None,
         session_id: str | None = None,
     ) -> list:
         from storage.models import MemorySearchResult
@@ -105,11 +112,10 @@ class FakeMemoryStore(AbstractMemoryStore):
             for f in facts
         ]
 
-
     async def list(
         self,
         user_id: str,
-        speaker: str | None = None,
+        speaker: str | Sequence[str] | None = None,
         session_id: str | None = None,
     ) -> list[MemoryFact]:
         self.list_calls.append(
@@ -121,7 +127,11 @@ class FakeMemoryStore(AbstractMemoryStore):
         )
         facts = [f for f in self._facts if f.user_id == user_id]
         if speaker is not None:
-            facts = [f for f in facts if f.metadata.get("speaker") == speaker]
+            if isinstance(speaker, (list, tuple, set)):
+                spk_set = set(speaker)
+                facts = [f for f in facts if f.metadata.get("speaker") in spk_set]
+            else:
+                facts = [f for f in facts if f.metadata.get("speaker") == speaker]
         if session_id is not None:
             facts = [f for f in facts if f.session_id == session_id]
         facts.sort(key=lambda f: f.created_at, reverse=True)
@@ -1244,6 +1254,57 @@ async def test_adaptive_discovers_available_speakers_from_store():
     assert result.routing_decision == RoutingDecision(mode="speaker", speakers=["Charlie"])
     assert len(result.memories) == 1
     assert result.memories[0].id == fact_charlie.id
+
+
+@pytest.mark.asyncio
+async def test_multi_speaker_hard_filtering_fixed_budget():
+    """Verify hard_speakers=["Alice", "Bob"] filters candidates for Alice OR Bob in a single store call without budget multiplication."""
+    fact_a = MemoryFact(id="m_alice", user_id="u1", content="Alice fact", metadata={"speaker": "Alice"})
+    fact_b = MemoryFact(id="m_bob", user_id="u1", content="Bob fact", metadata={"speaker": "Bob"})
+    fact_c = MemoryFact(id="m_carol", user_id="u1", content="Carol fact", metadata={"speaker": "Carol"})
+    store = FakeMemoryStore(facts=[fact_a, fact_b, fact_c])
+    embedder = FakeEmbeddingService()
+    retriever = MemoryRetriever(store=store, embedding_service=embedder)
+
+    cfg = RetrievalConfig(mode="hard", hard_speakers=["Alice", "Bob"], top_k=10, candidate_k=20)
+    result = await retriever.retrieve_with_config(query="Tell me something", user_id="u1", config=cfg)
+
+    mem_ids = {m.id for m in result.memories}
+    assert "m_alice" in mem_ids
+    assert "m_bob" in mem_ids
+    assert "m_carol" not in mem_ids
+    assert len(store.search_scored_calls) == 1
+    assert store.search_scored_calls[0]["speaker"] == ["Alice", "Bob"]
+
+
+@pytest.mark.asyncio
+async def test_multi_speaker_soft_scoring_set():
+    """Verify soft_speakers={"Alice", "Bob"} assigns 1.0 to Alice & Bob, 0.0 to Carol, 0.5 to missing speaker."""
+    assert compute_speaker_score("Alice", ["Alice", "Bob"]) == 1.0
+    assert compute_speaker_score("Bob", ["Alice", "Bob"]) == 1.0
+    assert compute_speaker_score("Carol", ["Alice", "Bob"]) == 0.0
+    assert compute_speaker_score(None, ["Alice", "Bob"]) == NEUTRAL_SPEAKER_SCORE
+    assert compute_speaker_score("Alice", None) == NEUTRAL_SPEAKER_SCORE
+
+
+@pytest.mark.asyncio
+async def test_evaluation_depth_separated_from_top_k():
+    """Verify evaluation_k=100 with top_k=10 produces 100 items in result.memories and 10 items in result.final_memories."""
+    facts = [
+        MemoryFact(id=f"m_{i}", user_id="u1", content=f"Fact content {i}", metadata={"speaker": "Alice"})
+        for i in range(100)
+    ]
+    store = FakeMemoryStore(facts=facts)
+    embedder = FakeEmbeddingService()
+    retriever = MemoryRetriever(store=store, embedding_service=embedder)
+
+    cfg = RetrievalConfig(mode="flat", candidate_k=100, evaluation_k=100, top_k=10)
+    result = await retriever.retrieve_with_config(query="test", user_id="u1", config=cfg)
+
+    assert len(result.memories) == 100
+    assert len(result.final_memories) == 10
+    assert [m.id for m in result.final_memories] == [m.id for m in result.memories[:10]]
+
 
 
 

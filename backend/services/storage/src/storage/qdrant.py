@@ -8,11 +8,14 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from config.settings import Settings
 
+from collections.abc import Sequence
+
 from qdrant_client import AsyncQdrantClient
 from qdrant_client.models import (
     Distance,
     FieldCondition,
     Filter,
+    MatchAny,
     MatchValue,
     PointIdsList,
     PointStruct,
@@ -23,6 +26,18 @@ from storage.base import AbstractMemoryStore
 from storage.models import MemoryFact, MemorySearchResult
 
 logger = logging.getLogger(__name__)
+
+
+def _build_speaker_condition(speaker: str | Sequence[str]) -> FieldCondition | None:
+    if isinstance(speaker, str):
+        return FieldCondition(key="metadata.speaker", match=MatchValue(value=speaker))
+    if isinstance(speaker, (list, tuple, set)):
+        spk_list = [str(s) for s in speaker if s]
+        if len(spk_list) == 1:
+            return FieldCondition(key="metadata.speaker", match=MatchValue(value=spk_list[0]))
+        if len(spk_list) > 1:
+            return FieldCondition(key="metadata.speaker", match=MatchAny(any=spk_list))
+    return None
 
 
 class QdrantMemoryStore(AbstractMemoryStore):
@@ -111,16 +126,16 @@ class QdrantMemoryStore(AbstractMemoryStore):
         user_id: str,
         query_embedding: list[float],
         top_k: int = 10,
-        speaker: str | None = None,
+        speaker: str | Sequence[str] | None = None,
         session_id: str | None = None,
     ) -> list[MemorySearchResult]:
         """Search for similar facts belonging to a user, returning facts with vector similarity scores."""
         await self._ensure_collection()
         must_conditions = [FieldCondition(key="user_id", match=MatchValue(value=user_id))]
         if speaker is not None:
-            must_conditions.append(
-                FieldCondition(key="metadata.speaker", match=MatchValue(value=speaker))
-            )
+            spk_cond = _build_speaker_condition(speaker)
+            if spk_cond is not None:
+                must_conditions.append(spk_cond)
         if session_id is not None:
             must_conditions.append(
                 FieldCondition(key="session_id", match=MatchValue(value=session_id))
@@ -142,7 +157,7 @@ class QdrantMemoryStore(AbstractMemoryStore):
         user_id: str,
         query_embedding: list[float],
         top_k: int = 10,
-        speaker: str | None = None,
+        speaker: str | Sequence[str] | None = None,
         session_id: str | None = None,
     ) -> list[MemoryFact]:
         """Search for similar facts belonging to a user."""
@@ -181,16 +196,16 @@ class QdrantMemoryStore(AbstractMemoryStore):
     async def list(
         self,
         user_id: str,
-        speaker: str | None = None,
+        speaker: str | Sequence[str] | None = None,
         session_id: str | None = None,
     ) -> list[MemoryFact]:
         """Retrieve payloads for user's memories without vector search, filtered by speaker/session_id."""
         await self._ensure_collection()
         must_conditions = [FieldCondition(key="user_id", match=MatchValue(value=user_id))]
         if speaker is not None:
-            must_conditions.append(
-                FieldCondition(key="metadata.speaker", match=MatchValue(value=speaker))
-            )
+            spk_cond = _build_speaker_condition(speaker)
+            if spk_cond is not None:
+                must_conditions.append(spk_cond)
         if session_id is not None:
             must_conditions.append(
                 FieldCondition(key="session_id", match=MatchValue(value=session_id))

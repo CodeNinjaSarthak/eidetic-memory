@@ -18,6 +18,7 @@ class ExperimentConfig:
     semantic_k: int | None = None
     bm25_k: int | None = None
     candidate_k: int | None = None
+    evaluation_k: int | None = None
     top_k: int = 10
 
     semantic_weight: float = 0.5
@@ -36,6 +37,8 @@ class ExperimentConfig:
         speaker: str | None = None,
         target_speaker: str | None = None,
         oracle_speakers: list[str] | None = None,
+        hard_speakers: list[str] | None = None,
+        soft_speakers: list[str] | None = None,
     ) -> RetrievalConfig:
         """Convert ExperimentConfig into a unified RetrievalConfig.
 
@@ -43,6 +46,8 @@ class ExperimentConfig:
             speaker: Speaker name for hard speaker isolation mode.
             target_speaker: Target speaker name for soft speaker mode.
             oracle_speakers: List of gold evidence speaker names for oracle mode.
+            hard_speakers: List of hard speaker constraints.
+            soft_speakers: List of target speakers for soft relevance weighting.
 
         Returns:
             RetrievalConfig instance.
@@ -53,6 +58,7 @@ class ExperimentConfig:
             semantic_k=self.semantic_k,
             bm25_k=self.bm25_k,
             candidate_k=self.candidate_k,
+            evaluation_k=self.evaluation_k,
             semantic_weight=self.semantic_weight,
             bm25_weight=self.bm25_weight,
             temporal_weight=self.temporal_weight,
@@ -62,6 +68,8 @@ class ExperimentConfig:
             speaker=speaker,
             target_speaker=target_speaker,
             oracle_speakers=oracle_speakers,
+            hard_speakers=hard_speakers,
+            soft_speakers=soft_speakers,
         )
 
     def to_dict(self) -> dict[str, Any]:

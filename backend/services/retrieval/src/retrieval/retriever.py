@@ -31,14 +31,25 @@ RetrievalMode = Literal["flat", "speaker"]
 NEUTRAL_SPEAKER_SCORE: float = 0.5
 
 
+from collections.abc import Sequence
+
 def compute_speaker_score(
     candidate_speaker: str | None,
-    target_speaker: str | None,
+    target_speaker: str | Sequence[str] | set[str] | None,
 ) -> float:
-    """Compute soft speaker relevance score (1.0 for match, 0.0 for mismatch, 0.5 for neutral/missing)."""
+    """Compute soft speaker relevance score (1.0 for match in target_speaker set, 0.0 for mismatch, 0.5 for neutral/missing)."""
     if target_speaker is None or candidate_speaker is None:
         return NEUTRAL_SPEAKER_SCORE
-    if candidate_speaker == target_speaker:
+
+    if isinstance(target_speaker, str):
+        target_set = {target_speaker}
+    else:
+        target_set = {str(s) for s in target_speaker if s}
+
+    if not target_set:
+        return NEUTRAL_SPEAKER_SCORE
+
+    if candidate_speaker in target_set:
         return 1.0
     return 0.0
 
@@ -166,6 +177,7 @@ class MemoryRetriever:
         self._reranker_fetch_multiplier = reranker_fetch_multiplier
         self._mode: RetrievalMode = mode
         self._reranker = reranker
+        self._reranker_cache: dict[str, AbstractReranker] = {}
 
     async def _jina_rerank(
         self,
@@ -239,7 +251,7 @@ class MemoryRetriever:
         query: str,
         user_id: str,
         top_k: int | None = None,
-        speaker: str | None = None,
+        speaker: str | Sequence[str] | None = None,
     ) -> list[MemoryFact]:
         """Internal retrieval pipeline: embed query, search store (optionally speaker-filtered), and re-rank."""
         effective_top_k = top_k if top_k is not None else self._top_k
@@ -284,7 +296,7 @@ class MemoryRetriever:
         self,
         query: str,
         user_id: str,
-        speaker: str,
+        speaker: str | Sequence[str],
         top_k: int | None = None,
     ) -> list[MemoryFact]:
         """Perform speaker-filtered semantic retrieval."""
@@ -300,7 +312,7 @@ class MemoryRetriever:
         query: str,
         user_id: str,
         top_k: int | None = None,
-        speaker: str | None = None,
+        speaker: str | Sequence[str] | None = None,
     ) -> list[BM25SearchResult]:
         """Perform BM25 lexical retrieval returning facts with scores."""
         effective_top_k = top_k if top_k is not None else self._top_k
@@ -313,7 +325,7 @@ class MemoryRetriever:
         query: str,
         user_id: str,
         top_k: int | None = None,
-        speaker: str | None = None,
+        speaker: str | Sequence[str] | None = None,
     ) -> list[MemoryFact]:
         """Perform BM25 lexical retrieval over user memories, optionally filtered by speaker."""
         results = await self.retrieve_bm25_scored(
@@ -326,7 +338,7 @@ class MemoryRetriever:
         query: str,
         user_id: str,
         top_k: int,
-        speaker: str | None = None,
+        speaker: str | Sequence[str] | None = None,
     ) -> list[MemorySearchResult]:
         """Internal semantic retrieval path returning facts with vector similarity scores."""
         query_embedding = await self._embedding_service.embed(query)
@@ -346,7 +358,7 @@ class MemoryRetriever:
         norm_bm25_weight: float,
         norm_temporal_weight: float,
         norm_speaker_weight: float,
-        target_speaker: str | None = None,
+        target_speaker: str | Sequence[str] | set[str] | None = None,
         reference_time: datetime | str | None = None,
     ) -> list[_FusedCandidate]:
         """Normalize branch scores, fuse candidate scores, compute temporal and speaker relevance, and rank deterministically."""
@@ -434,7 +446,7 @@ class MemoryRetriever:
         norm_bm25_weight: float,
         norm_temporal_weight: float,
         norm_speaker_weight: float,
-        target_speaker: str | None = None,
+        target_speaker: str | Sequence[str] | set[str] | None = None,
         reference_time: datetime | str | None = None,
     ) -> list[MemoryFact]:
         """Normalize branch scores, fuse candidate scores, compute temporal and speaker relevance, and rank deterministically."""
@@ -459,12 +471,15 @@ class MemoryRetriever:
         semantic_k: int | None = None,
         bm25_k: int | None = None,
         candidate_k: int | None = None,
-        speaker: str | None = None,
+        evaluation_k: int | None = None,
+        speaker: str | Sequence[str] | None = None,
+        hard_speakers: list[str] | None = None,
         semantic_weight: float = 0.5,
         bm25_weight: float = 0.5,
         temporal_weight: float = 0.0,
         speaker_weight: float = 0.0,
-        target_speaker: str | None = None,
+        target_speaker: str | Sequence[str] | set[str] | None = None,
+        soft_speakers: list[str] | None = None,
         reference_time: datetime | str | None = None,
         use_reranker: bool = False,
         reranker: AbstractReranker | None = None,
@@ -503,16 +518,25 @@ class MemoryRetriever:
             if candidate_k is not None
             else max(top_k, semantic_k or 0, bm25_k or 0)
         )
+        effective_evaluation_k = (
+            evaluation_k
+            if evaluation_k is not None
+            else max(effective_candidate_k, top_k)
+        )
+
         effective_semantic_k = (
             semantic_k
             if semantic_k is not None
-            else (effective_candidate_k if use_reranker else top_k)
+            else (effective_candidate_k if (use_reranker or evaluation_k) else top_k)
         )
         effective_bm25_k = (
             bm25_k
             if bm25_k is not None
-            else (effective_candidate_k if use_reranker else top_k)
+            else (effective_candidate_k if (use_reranker or evaluation_k) else top_k)
         )
+
+        spk_filter = hard_speakers or speaker
+        target_spk = soft_speakers or target_speaker
 
         all_semantic_results: list[MemorySearchResult] = []
         all_bm25_results: list[BM25SearchResult] = []
@@ -564,11 +588,11 @@ class MemoryRetriever:
         else:
             if effective_semantic_k > 0:
                 all_semantic_results = await self._execute_semantic_scored(
-                    query=query, user_id=user_id, top_k=effective_semantic_k, speaker=speaker
+                    query=query, user_id=user_id, top_k=effective_semantic_k, speaker=spk_filter
                 )
             if effective_bm25_k > 0:
                 all_bm25_results = await self.retrieve_bm25_scored(
-                    query=query, user_id=user_id, top_k=effective_bm25_k, speaker=speaker
+                    query=query, user_id=user_id, top_k=effective_bm25_k, speaker=spk_filter
                 )
 
         all_fused = self._fuse_candidates(
@@ -579,13 +603,13 @@ class MemoryRetriever:
             norm_bm25_weight=norm_bm25_weight,
             norm_temporal_weight=norm_temporal_weight,
             norm_speaker_weight=norm_speaker_weight,
-            target_speaker=target_speaker,
+            target_speaker=target_spk,
             reference_time=reference_time,
         )
         candidate_count = len(all_fused)
 
         fused_candidates = (
-            all_fused[:effective_candidate_k] if use_reranker else all_fused[:top_k]
+            all_fused[:effective_candidate_k] if use_reranker else all_fused[:effective_evaluation_k]
         )
         pre_rerank_scores = {c.fact.id: c.fused_score for c in fused_candidates}
 
@@ -596,13 +620,13 @@ class MemoryRetriever:
 
             candidate_facts = [c.fact for c in fused_candidates]
             scored_pairs = await active_reranker.rerank_scored(
-                query=query, candidates=candidate_facts, top_k=top_k
+                query=query, candidates=candidate_facts, top_k=effective_evaluation_k
             )
             memories = [fact for fact, _score in scored_pairs]
             reranker_scores = {fact.id: score for fact, score in scored_pairs}
             reranker_candidate_count = len(candidate_facts)
         else:
-            memories = [c.fact for c in fused_candidates[:top_k]]
+            memories = [c.fact for c in fused_candidates[:effective_evaluation_k]]
             reranker_scores = None
             reranker_candidate_count = 0
 
@@ -627,7 +651,7 @@ class MemoryRetriever:
         bm25_weight: float = 0.5,
         temporal_weight: float = 0.0,
         speaker_weight: float = 0.0,
-        target_speaker: str | None = None,
+        target_speaker: str | Sequence[str] | set[str] | None = None,
         reference_time: datetime | str | None = None,
         use_reranker: bool = False,
         reranker: AbstractReranker | None = None,
@@ -653,7 +677,7 @@ class MemoryRetriever:
             reranker=reranker,
             is_adaptive=False,
         )
-        return memories
+        return memories[:effective_top_k]
 
     async def retrieve_adaptive(
         self,
@@ -666,7 +690,7 @@ class MemoryRetriever:
         bm25_weight: float = 0.5,
         temporal_weight: float = 0.0,
         speaker_weight: float = 0.0,
-        target_speaker: str | None = None,
+        target_speaker: str | Sequence[str] | set[str] | None = None,
         reference_time: datetime | str | None = None,
         available_speakers: list[str] | None = None,
         use_reranker: bool = False,
@@ -695,7 +719,7 @@ class MemoryRetriever:
             is_adaptive=True,
         )
         return AdaptiveRetrievalResult(
-            memories=memories,
+            memories=memories[:effective_top_k],
             routing_decision=routing_decision or RoutingDecision(mode="global", speakers=[]),
         )
 
@@ -712,16 +736,18 @@ class MemoryRetriever:
         start_time = time.monotonic()
         top_k = config.top_k
         candidate_k = config.candidate_k
+        evaluation_k = config.evaluation_k
         use_reranker = config.use_reranker
         reranker = config.reranker
 
         if use_reranker and reranker is None:
             if self._reranker is not None:
                 reranker = self._reranker
-            elif config.reranker_model_name:
-                reranker = CrossEncoderReranker(model_name=config.reranker_model_name)
             else:
-                reranker = CrossEncoderReranker(model_name=DEFAULT_RERANKER_MODEL)
+                model_name = config.reranker_model_name or DEFAULT_RERANKER_MODEL
+                if model_name not in self._reranker_cache:
+                    self._reranker_cache[model_name] = CrossEncoderReranker(model_name=model_name)
+                reranker = self._reranker_cache[model_name]
 
         if config.mode == "flat":
             res_memories, decision, cand_count, pre_scores, r_scores, r_cand_count = (
@@ -732,12 +758,15 @@ class MemoryRetriever:
                     semantic_k=config.semantic_k,
                     bm25_k=config.bm25_k,
                     candidate_k=candidate_k,
+                    evaluation_k=evaluation_k,
                     speaker=None,
+                    hard_speakers=None,
                     semantic_weight=config.semantic_weight,
                     bm25_weight=config.bm25_weight,
                     temporal_weight=config.temporal_weight,
                     speaker_weight=config.speaker_weight,
                     target_speaker=config.target_speaker,
+                    soft_speakers=config.soft_speakers,
                     reference_time=config.reference_time,
                     use_reranker=use_reranker,
                     reranker=reranker,
@@ -745,8 +774,9 @@ class MemoryRetriever:
                 )
             )
         elif config.mode == "hard":
-            if config.speaker is None:
-                raise ValueError("speaker must be specified in config for 'hard' retrieval mode")
+            hard_spks = config.hard_speakers or ([config.speaker] if config.speaker is not None else None)
+            if hard_spks is None:
+                raise ValueError("speaker or hard_speakers must be specified in config for 'hard' retrieval mode")
             res_memories, decision, cand_count, pre_scores, r_scores, r_cand_count = (
                 await self._retrieve_pipeline(
                     query=query,
@@ -755,12 +785,15 @@ class MemoryRetriever:
                     semantic_k=config.semantic_k,
                     bm25_k=config.bm25_k,
                     candidate_k=candidate_k,
-                    speaker=config.speaker,
+                    evaluation_k=evaluation_k,
+                    speaker=hard_spks,
+                    hard_speakers=hard_spks,
                     semantic_weight=config.semantic_weight,
                     bm25_weight=config.bm25_weight,
                     temporal_weight=config.temporal_weight,
                     speaker_weight=config.speaker_weight,
                     target_speaker=config.target_speaker,
+                    soft_speakers=config.soft_speakers,
                     reference_time=config.reference_time,
                     use_reranker=use_reranker,
                     reranker=reranker,
@@ -768,7 +801,7 @@ class MemoryRetriever:
                 )
             )
         elif config.mode == "soft":
-            target_spk = config.target_speaker or config.speaker
+            soft_spks = config.soft_speakers or ([config.target_speaker] if config.target_speaker is not None else ([config.speaker] if config.speaker is not None else None))
             res_memories, decision, cand_count, pre_scores, r_scores, r_cand_count = (
                 await self._retrieve_pipeline(
                     query=query,
@@ -777,12 +810,15 @@ class MemoryRetriever:
                     semantic_k=config.semantic_k,
                     bm25_k=config.bm25_k,
                     candidate_k=candidate_k,
+                    evaluation_k=evaluation_k,
                     speaker=None,
+                    hard_speakers=None,
                     semantic_weight=config.semantic_weight,
                     bm25_weight=config.bm25_weight,
                     temporal_weight=config.temporal_weight,
                     speaker_weight=config.speaker_weight,
-                    target_speaker=target_spk,
+                    target_speaker=soft_spks,
+                    soft_speakers=soft_spks,
                     reference_time=config.reference_time,
                     use_reranker=use_reranker,
                     reranker=reranker,
@@ -798,12 +834,15 @@ class MemoryRetriever:
                     semantic_k=config.semantic_k,
                     bm25_k=config.bm25_k,
                     candidate_k=candidate_k,
+                    evaluation_k=evaluation_k,
                     speaker=None,
+                    hard_speakers=None,
                     semantic_weight=config.semantic_weight,
                     bm25_weight=config.bm25_weight,
                     temporal_weight=config.temporal_weight,
                     speaker_weight=config.speaker_weight,
                     target_speaker=config.target_speaker,
+                    soft_speakers=config.soft_speakers,
                     reference_time=config.reference_time,
                     use_reranker=use_reranker,
                     reranker=reranker,
@@ -824,12 +863,15 @@ class MemoryRetriever:
                     semantic_k=config.semantic_k,
                     bm25_k=config.bm25_k,
                     candidate_k=candidate_k,
+                    evaluation_k=evaluation_k,
                     speaker=None,
+                    hard_speakers=None,
                     semantic_weight=config.semantic_weight,
                     bm25_weight=config.bm25_weight,
                     temporal_weight=config.temporal_weight,
                     speaker_weight=config.speaker_weight,
                     target_speaker=config.target_speaker,
+                    soft_speakers=config.soft_speakers,
                     reference_time=config.reference_time,
                     use_reranker=use_reranker,
                     reranker=reranker,
@@ -851,6 +893,7 @@ class MemoryRetriever:
             pre_rerank_scores=pre_scores,
             reranker_scores=r_scores,
             latency_ms=elapsed_ms,
+            top_k=top_k,
         )
 
     async def retrieve(
@@ -858,14 +901,14 @@ class MemoryRetriever:
         query: str,
         user_id: str,
         top_k: int | None = None,
-        speaker: str | None = None,
+        speaker: str | Sequence[str] | None = None,
         mode: RetrievalMode | None = None,
         config: RetrievalConfig | None = None,
     ) -> list[MemoryFact]:
         """Embed the query, search for similar facts, and optionally re-rank."""
         if config is not None:
             res = await self.retrieve_with_config(query=query, user_id=user_id, config=config)
-            return res.memories
+            return res.final_memories
 
         effective_mode = mode or self._mode
         if effective_mode == "speaker" or speaker is not None:

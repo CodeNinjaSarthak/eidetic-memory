@@ -24,6 +24,7 @@ class RetrievalConfig:
     semantic_k: int | None = None
     bm25_k: int | None = None
     candidate_k: int | None = None
+    evaluation_k: int | None = None
 
     semantic_weight: float = 0.5
     bm25_weight: float = 0.5
@@ -39,6 +40,8 @@ class RetrievalConfig:
     target_speaker: str | None = None
     reference_time: datetime | str | None = None
     oracle_speakers: list[str] | None = None
+    hard_speakers: list[str] | None = None
+    soft_speakers: list[str] | None = None
 
     def __post_init__(self) -> None:
         valid_modes = {"flat", "hard", "soft", "adaptive", "oracle"}
@@ -70,6 +73,9 @@ class RetrievalConfig:
         if self.candidate_k is not None and self.candidate_k <= 0:
             raise ValueError("candidate_k must be a positive integer")
 
+        if self.evaluation_k is not None and self.evaluation_k <= 0:
+            raise ValueError("evaluation_k must be a positive integer")
+
 
 @dataclass
 class RetrievalResult:
@@ -84,3 +90,10 @@ class RetrievalResult:
     pre_rerank_scores: dict[str, float] | None = None
     reranker_scores: dict[str, float] | None = None
     latency_ms: float | None = None
+    top_k: int = 5
+
+    @property
+    def final_memories(self) -> list[MemoryFact]:
+        """Return final downstream top_k memories."""
+        return self.memories[: self.top_k]
+

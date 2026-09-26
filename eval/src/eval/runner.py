@@ -61,16 +61,30 @@ class ExperimentRunner:
                 turn_map = entry.get("turn_speaker_map", {})
                 turn_speaker_maps[q_id] = turn_map
 
-                oracle_speakers = oracle_speakers_from_evidence(gold_evidence, turn_map)
+                gold_speakers = oracle_speakers_from_evidence(gold_evidence, turn_map)
 
                 if user_id_fn is not None:
                     user_id = user_id_fn(entry)
                 else:
                     user_id = f"locomo_eval_{sample_id.replace('-', '_')}"
 
-                ret_config = self.config.to_retrieval_config(
-                    oracle_speakers=oracle_speakers,
-                )
+                mode = self.config.retrieval_mode
+                if mode == "hard":
+                    ret_config = self.config.to_retrieval_config(
+                        hard_speakers=gold_speakers,
+                        speaker=gold_speakers[0] if gold_speakers else None,
+                    )
+                elif mode == "soft":
+                    ret_config = self.config.to_retrieval_config(
+                        soft_speakers=gold_speakers,
+                        target_speaker=gold_speakers[0] if gold_speakers else None,
+                    )
+                elif mode == "oracle":
+                    ret_config = self.config.to_retrieval_config(
+                        oracle_speakers=gold_speakers,
+                    )
+                else:
+                    ret_config = self.config.to_retrieval_config()
 
                 ret_result = await retriever.retrieve_with_config(
                     query=question,
@@ -83,6 +97,7 @@ class ExperimentRunner:
                     "semantic_k": self.config.semantic_k,
                     "bm25_k": self.config.bm25_k,
                     "candidate_k": self.config.candidate_k,
+                    "evaluation_k": self.config.evaluation_k,
                 }
 
                 query_eval_res = evaluate_retrieval_query(

@@ -6,6 +6,7 @@ from llm.generation.base import AbstractLLMService, LLMError
 from llm.generation.claude import ClaudeService
 from llm.generation.gemini import GeminiService
 from llm.generation.groq import GroqService
+from llm.generation.ollama import OllamaService
 from llm.generation.openai_service import OpenAIService
 
 __all__ = [
@@ -18,6 +19,7 @@ __all__ = [
     "GeminiService",
     "GroqService",
     "LLMError",
+    "OllamaService",
     "OpenAIEmbeddingService",
     "OpenAIService",
 ]

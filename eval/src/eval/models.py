@@ -17,6 +17,7 @@ class RetrievalEvaluationResult:
     gold_evidence_ids: list[str]
     retrieved_memory_ids: list[str]
     retrieved_source_message_ids: list[str]
+    final_retrieved_memory_ids: list[str] = field(default_factory=list)
 
     recall_at_5: float | None = None
     recall_at_10: float | None = None

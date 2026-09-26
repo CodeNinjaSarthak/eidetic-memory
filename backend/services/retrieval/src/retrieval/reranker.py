@@ -18,6 +18,7 @@ _local_cross_encoder: Any = None
 _ort_session: Any = None
 _ort_tokenizer: Any = None
 _reranker_loaded = False
+_CROSS_ENCODER_MODEL_CACHE: dict[tuple[str, str | None], Any] = {}
 
 
 class AbstractReranker(ABC):
@@ -28,7 +29,7 @@ class AbstractReranker(ABC):
         self,
         query: str,
         candidates: list[MemoryFact],
-        top_k: int,
+        top_k: int | None = None,
     ) -> list[tuple[MemoryFact, float]]:
         """Rerank candidate facts for a query and return (fact, reranker_score) pairs up to top_k, sorted by score descending."""
         ...
@@ -37,7 +38,7 @@ class AbstractReranker(ABC):
         self,
         query: str,
         candidates: list[MemoryFact],
-        top_k: int,
+        top_k: int | None = None,
     ) -> list[MemoryFact]:
         """Rerank candidate facts for a query and return top_k MemoryFact instances."""
         scored = await self.rerank_scored(query=query, candidates=candidates, top_k=top_k)
@@ -71,6 +72,13 @@ class CrossEncoderReranker(AbstractReranker):
         """Lazily load the sentence-transformers CrossEncoder model."""
         if self._is_loaded and self._model is not None:
             return
+
+        cache_key = (self.model_name, self.device)
+        if cache_key in _CROSS_ENCODER_MODEL_CACHE:
+            self._model = _CROSS_ENCODER_MODEL_CACHE[cache_key]
+            self._is_loaded = True
+            return
+
         try:
             from sentence_transformers import CrossEncoder  # type: ignore[import]
 
@@ -78,7 +86,9 @@ class CrossEncoderReranker(AbstractReranker):
             kwargs: dict[str, Any] = {}
             if self.device:
                 kwargs["device"] = self.device
-            self._model = CrossEncoder(self.model_name, **kwargs)
+            loaded_model = CrossEncoder(self.model_name, **kwargs)
+            _CROSS_ENCODER_MODEL_CACHE[cache_key] = loaded_model
+            self._model = loaded_model
             self._is_loaded = True
             logger.info("CrossEncoder model %s loaded successfully.", self.model_name)
         except ImportError as exc:
@@ -92,7 +102,7 @@ class CrossEncoderReranker(AbstractReranker):
         self,
         query: str,
         candidates: list[MemoryFact],
-        top_k: int,
+        top_k: int | None = None,
     ) -> list[tuple[MemoryFact, float]]:
         """Score (query, candidate.content) pairs and return top_k (MemoryFact, float) pairs sorted descending."""
         if not candidates:
@@ -117,7 +127,9 @@ class CrossEncoderReranker(AbstractReranker):
             )
             # Deterministic tie handling: sort by cross-encoder score descending, fact.id ascending
             scored_pairs.sort(key=lambda x: (-x[1], x[0].id))
-            return scored_pairs[:top_k]
+            if top_k is not None:
+                return scored_pairs[:top_k]
+            return scored_pairs
 
         loop = asyncio.get_running_loop()
         return await loop.run_in_executor(None, _predict)

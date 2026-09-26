@@ -56,8 +56,31 @@ def test_settings_rejects_azure_provider_with_partial_credentials():
 def test_settings_rejects_invalid_llm_provider():
     with pytest.raises(ValidationError):
         Settings(
-            _env_file=None, qdrant_url="http://localhost:6333", llm_provider="openai"
+            _env_file=None, qdrant_url="http://localhost:6333", llm_provider="unsupported_provider"
         )
+
+
+def test_settings_accepts_ollama_provider_without_external_api_keys():
+    settings = Settings(
+        _env_file=None,
+        qdrant_url="http://localhost:6333",
+        llm_provider="ollama",
+    )
+    assert settings.llm_provider == "ollama"
+    assert settings.ollama_base_url == "http://localhost:11434"
+    assert settings.ollama_model == "qwen3.5:4b"
+
+
+def test_settings_ollama_custom_configuration():
+    settings = Settings(
+        _env_file=None,
+        qdrant_url="http://localhost:6333",
+        llm_provider="ollama",
+        ollama_base_url="http://custom-host:11434",
+        ollama_model="llama3.2:3b",
+    )
+    assert settings.ollama_base_url == "http://custom-host:11434"
+    assert settings.ollama_model == "llama3.2:3b"
 
 
 def test_settings_rejects_non_positive_embedding_dimension():
