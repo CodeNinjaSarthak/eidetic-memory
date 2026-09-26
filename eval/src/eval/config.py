@@ -1,0 +1,74 @@
+"""Declarative experiment configuration schema and parser."""
+
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass
+from typing import Any
+
+from retrieval.config import RetrievalConfig, RetrievalMode
+
+
+@dataclass
+class ExperimentConfig:
+    """Declarative specification of a retrieval experiment run."""
+
+    run_name: str = "default_experiment"
+    retrieval_mode: RetrievalMode = "flat"
+
+    semantic_k: int | None = None
+    bm25_k: int | None = None
+    candidate_k: int | None = None
+    top_k: int = 10
+
+    semantic_weight: float = 0.5
+    bm25_weight: float = 0.5
+    temporal_weight: float = 0.0
+    speaker_weight: float = 0.0
+
+    use_reranker: bool = False
+    reranker_model_name: str | None = None
+
+    dataset: str = "locomo"
+    split: str = "test"
+
+    def to_retrieval_config(
+        self,
+        speaker: str | None = None,
+        target_speaker: str | None = None,
+        oracle_speakers: list[str] | None = None,
+    ) -> RetrievalConfig:
+        """Convert ExperimentConfig into a unified RetrievalConfig.
+
+        Args:
+            speaker: Speaker name for hard speaker isolation mode.
+            target_speaker: Target speaker name for soft speaker mode.
+            oracle_speakers: List of gold evidence speaker names for oracle mode.
+
+        Returns:
+            RetrievalConfig instance.
+        """
+        return RetrievalConfig(
+            mode=self.retrieval_mode,
+            top_k=self.top_k,
+            semantic_k=self.semantic_k,
+            bm25_k=self.bm25_k,
+            candidate_k=self.candidate_k,
+            semantic_weight=self.semantic_weight,
+            bm25_weight=self.bm25_weight,
+            temporal_weight=self.temporal_weight,
+            speaker_weight=self.speaker_weight,
+            use_reranker=self.use_reranker,
+            reranker_model_name=self.reranker_model_name,
+            speaker=speaker,
+            target_speaker=target_speaker,
+            oracle_speakers=oracle_speakers,
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        """Serialize configuration to dictionary."""
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> ExperimentConfig:
+        """Instantiate ExperimentConfig from dictionary."""
+        return cls(**data)

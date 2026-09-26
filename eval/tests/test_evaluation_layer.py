@@ -1,0 +1,389 @@
+"""Unit tests for the experimentation and evaluation layer."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+import sys
+from unittest.mock import AsyncMock, MagicMock
+
+# ── sys.path setup for package imports ────────────────────────
+import sys
+from pathlib import Path
+_repo_root = Path(__file__).resolve().parent.parent.parent
+eval_src_path = str(_repo_root / "eval" / "src")
+if eval_src_path not in sys.path:
+    sys.path.insert(0, eval_src_path)
+
+if "eval" in sys.modules and getattr(sys.modules["eval"], "__file__", None) is None:
+    del sys.modules["eval"]
+
+import eval
+
+import pytest
+
+from eval.aggregation import aggregate_results
+from eval.config import ExperimentConfig
+from eval.metrics import (
+    compute_evidence_coverage_at_k,
+    compute_hit_at_k,
+    compute_mrr,
+    evaluate_retrieval_query,
+    extract_gold_evidence,
+    match_provenance,
+)
+from eval.models import AggregatedEvaluationResult, RetrievalEvaluationResult
+from eval.oracle import OracleSpeakerRouter, oracle_speakers_from_evidence
+from eval.runner import ExperimentRunner
+from retrieval.config import RetrievalConfig, RetrievalResult
+from retrieval.retriever import MemoryRetriever
+from retrieval.speaker_router import RoutingDecision
+from storage.models import MemoryFact
+
+
+def _make_fact(fact_id: str, source_msg_ids: list[str]) -> MemoryFact:
+    """Helper to construct synthetic MemoryFact for testing."""
+    return MemoryFact(
+        id=fact_id,
+        user_id="test_user",
+        content=f"Fact content for {fact_id}",
+        source_message_ids=source_msg_ids,
+    )
+
+
+# 1. Single-evidence Recall@K
+def test_single_evidence_recall_at_k():
+    gold = ["D1:3"]
+    memories = [
+        _make_fact("m1", ["D1:1"]),
+        _make_fact("m2", ["D1:3"]),
+        _make_fact("m3", ["D1:5"]),
+    ]
+    assert compute_hit_at_k(memories, gold, k=1) == 0.0
+    assert compute_hit_at_k(memories, gold, k=2) == 1.0
+    assert compute_hit_at_k(memories, gold, k=5) == 1.0
+
+
+# 2. Multiple-evidence Recall@K
+def test_multiple_evidence_recall_at_k():
+    gold = ["D1:3", "D2:5"]
+    memories = [
+        _make_fact("m1", ["D1:1"]),
+        _make_fact("m2", ["D2:5"]),
+    ]
+    assert compute_hit_at_k(memories, gold, k=1) == 0.0
+    assert compute_hit_at_k(memories, gold, k=2) == 1.0
+
+
+# 3. Full evidence coverage
+def test_full_evidence_coverage():
+    gold = ["D1:3", "D2:5"]
+    memories_partial = [
+        _make_fact("m1", ["D1:3"]),
+        _make_fact("m2", ["D1:99"]),
+    ]
+    memories_full = [
+        _make_fact("m1", ["D1:3"]),
+        _make_fact("m2", ["D2:5"]),
+    ]
+    assert compute_evidence_coverage_at_k(memories_partial, gold, k=2) == 0.5
+    assert compute_evidence_coverage_at_k(memories_full, gold, k=2) == 1.0
+
+
+# 4. MRR
+def test_mrr():
+    gold = ["D1:3"]
+    memories_rank1 = [_make_fact("m1", ["D1:3"])]
+    memories_rank3 = [
+        _make_fact("m1", ["D1:1"]),
+        _make_fact("m2", ["D1:2"]),
+        _make_fact("m3", ["D1:3"]),
+    ]
+    memories_none = [_make_fact("m1", ["D1:1"])]
+
+    assert compute_mrr(memories_rank1, gold) == 1.0
+    assert compute_mrr(memories_rank3, gold) == pytest.approx(1.0 / 3.0)
+    assert compute_mrr(memories_none, gold) == 0.0
+
+
+# 5. No-gold-evidence behavior
+def test_no_gold_evidence_behavior():
+    gold: list[str] = []
+    memories = [_make_fact("m1", ["D1:3"])]
+
+    assert compute_hit_at_k(memories, gold, k=5) is None
+    assert compute_evidence_coverage_at_k(memories, gold, k=5) is None
+    assert compute_mrr(memories, gold) is None
+
+
+# 6. Missing provenance behavior
+def test_missing_provenance_behavior():
+    gold = ["D1:3"]
+    mem_empty_provenance = _make_fact("m1", [])
+
+    assert match_provenance(mem_empty_provenance.source_message_ids, gold) is False
+
+
+# 7. Provenance intersection matching
+def test_provenance_intersection_matching():
+    gold = ["D1:4", "D2:1"]
+    assert match_provenance(["D1:3", "D1:4"], gold) is True
+    assert match_provenance(["D5:1"], gold) is False
+
+
+# 8. Oracle single-speaker routing
+def test_oracle_single_speaker_routing():
+    router = OracleSpeakerRouter()
+    turn_map = {"D1:3": "Caroline", "D1:4": "Caroline"}
+
+    decision = router.route_from_evidence(["D1:3"], turn_map)
+    assert decision.mode == "speaker"
+    assert decision.speakers == ["Caroline"]
+
+
+# 9. Oracle multi-speaker routing
+def test_oracle_multi_speaker_routing():
+    router = OracleSpeakerRouter()
+    turn_map = {"D1:3": "Caroline", "D2:5": "Melanie"}
+
+    decision = router.route_from_evidence(["D1:3", "D2:5"], turn_map)
+    assert decision.mode == "speaker"
+    assert decision.speakers == ["Caroline", "Melanie"]
+
+
+# 10. Oracle total candidate budget
+@pytest.mark.asyncio
+async def test_oracle_total_candidate_budget():
+    store = MagicMock()
+    embedding_service = MagicMock()
+    retriever = MemoryRetriever(store=store, embedding_service=embedding_service)
+
+    # Mock _execute_semantic_scored and retrieve_bm25_scored to return mock candidates
+    retriever._execute_semantic_scored = AsyncMock(
+        side_effect=lambda query, user_id, top_k, speaker: [
+            MagicMock(fact=_make_fact(f"sem_{speaker}_{i}", [f"D_{speaker}_{i}"]), score=0.9 - i * 0.01)
+            for i in range(top_k)
+        ]
+    )
+    retriever.retrieve_bm25_scored = AsyncMock(return_value=[])
+
+    config = RetrievalConfig(
+        mode="oracle",
+        top_k=5,
+        candidate_k=30,
+        use_reranker=True,
+        oracle_speakers=["Caroline", "Melanie"],
+    )
+
+    res = await retriever.retrieve_with_config(
+        query="test query",
+        user_id="locomo_eval_conv1",
+        config=config,
+    )
+
+    # For 2 speakers with candidate_k=30, each speaker gets semantic_k = 15 candidates
+    calls = retriever._execute_semantic_scored.call_args_list
+    assert len(calls) == 2
+    assert calls[0].kwargs["top_k"] == 15
+    assert calls[1].kwargs["top_k"] == 15
+    # Total candidates fetched is 30, not 60
+    assert res.candidate_count == 30
+
+
+# 11. Query-level JSON serialization
+def test_query_level_json_serialization():
+    ret_res = RetrievalResult(
+        memories=[_make_fact("m1", ["D1:3"])],
+        retrieval_mode="oracle",
+        routing_decision=RoutingDecision(mode="speaker", speakers=["Caroline"]),
+        candidate_count=10,
+        reranked=True,
+        reranker_candidate_count=10,
+        latency_ms=12.5,
+    )
+
+    eval_res = evaluate_retrieval_query(
+        question_id="q1",
+        category=2,
+        gold_evidence_ids=["D1:3"],
+        retrieval_result=ret_res,
+        run_name="test_run",
+        configured_budgets={"top_k": 5, "candidate_k": 10},
+    )
+
+    d = eval_res.to_dict()
+    assert d["question_id"] == "q1"
+    assert d["recall_at_5"] == 1.0
+
+    json_str = eval_res.to_jsonl()
+    loaded = json.loads(json_str)
+    assert loaded["run_name"] == "test_run"
+    assert loaded["retrieval_mode"] == "oracle"
+
+
+# 12. Aggregation
+def test_aggregation():
+    r1 = RetrievalEvaluationResult(
+        question_id="q1",
+        category=1,
+        retrieval_mode="flat",
+        gold_evidence_ids=["D1:1"],
+        retrieved_memory_ids=["m1"],
+        retrieved_source_message_ids=["D1:1"],
+        recall_at_5=1.0,
+        mrr=1.0,
+        latency_ms=10.0,
+        candidate_count=20,
+        run_name="test",
+    )
+    r2 = RetrievalEvaluationResult(
+        question_id="q2",
+        category=1,
+        retrieval_mode="flat",
+        gold_evidence_ids=["D1:2"],
+        retrieved_memory_ids=["m2"],
+        retrieved_source_message_ids=["D1:99"],
+        recall_at_5=0.0,
+        mrr=0.0,
+        latency_ms=20.0,
+        candidate_count=20,
+        run_name="test",
+    )
+
+    agg = aggregate_results([r1, r2])
+    assert agg.total_queries == 2
+    assert agg.usable_gold_queries == 2
+    assert agg.mean_recall_at_5 == 0.5
+    assert agg.mean_mrr == 0.5
+    assert agg.mean_latency_ms == 15.0
+    assert agg.median_latency_ms == 15.0
+
+
+# 13. Category aggregation
+def test_category_aggregation():
+    r1 = RetrievalEvaluationResult(
+        question_id="q1",
+        category=1,  # Single-hop
+        retrieval_mode="flat",
+        gold_evidence_ids=["D1:1"],
+        retrieved_memory_ids=["m1"],
+        retrieved_source_message_ids=["D1:1"],
+        recall_at_5=1.0,
+        run_name="test",
+    )
+    r2 = RetrievalEvaluationResult(
+        question_id="q2",
+        category=2,  # Temporal
+        retrieval_mode="flat",
+        gold_evidence_ids=["D1:2"],
+        retrieved_memory_ids=["m2"],
+        retrieved_source_message_ids=["D1:2"],
+        recall_at_5=1.0,
+        run_name="test",
+    )
+
+    agg = aggregate_results([r1, r2])
+    assert "1" in agg.by_category
+    assert "2" in agg.by_category
+    assert agg.by_category["1"].category_label == "Single-hop"
+    assert agg.by_category["2"].category_label == "Temporal"
+
+
+# 14. Single vs cross-speaker split
+def test_single_vs_cross_speaker_split():
+    turn_map = {
+        "q1": {"D1:1": "Caroline"},
+        "q2": {"D1:1": "Caroline", "D2:1": "Melanie"},
+    }
+
+    r1 = RetrievalEvaluationResult(
+        question_id="q1",
+        category=1,
+        retrieval_mode="oracle",
+        gold_evidence_ids=["D1:1"],
+        retrieved_memory_ids=["m1"],
+        retrieved_source_message_ids=["D1:1"],
+        recall_at_5=1.0,
+        run_name="test",
+    )
+    r2 = RetrievalEvaluationResult(
+        question_id="q2",
+        category=3,
+        retrieval_mode="oracle",
+        gold_evidence_ids=["D1:1", "D2:1"],
+        retrieved_memory_ids=["m2"],
+        retrieved_source_message_ids=["D1:1"],
+        recall_at_5=1.0,
+        run_name="test",
+    )
+
+    agg = aggregate_results([r1, r2], turn_speaker_maps=turn_map)
+    assert agg.single_speaker_summary["total_queries"] == 1
+    assert agg.cross_speaker_summary["total_queries"] == 1
+
+
+# 15. Configuration serialization
+def test_configuration_serialization():
+    cfg = ExperimentConfig(
+        run_name="exp1",
+        retrieval_mode="adaptive",
+        semantic_k=30,
+        bm25_k=30,
+        candidate_k=30,
+        top_k=10,
+        use_reranker=True,
+    )
+    d = cfg.to_dict()
+    reconstructed = ExperimentConfig.from_dict(d)
+    assert reconstructed.run_name == "exp1"
+    assert reconstructed.retrieval_mode == "adaptive"
+    assert reconstructed.candidate_k == 30
+
+
+# 16. All five modes are representable
+def test_all_five_modes_are_representable():
+    modes = ["flat", "hard", "soft", "adaptive", "oracle"]
+    for mode in modes:
+        cfg = ExperimentConfig(retrieval_mode=mode)
+        ret_cfg = cfg.to_retrieval_config()
+        assert ret_cfg.mode == mode
+
+
+# 17. Candidate budget fields are explicitly recorded
+def test_candidate_budget_fields_explicitly_recorded():
+    ret_res = RetrievalResult(
+        memories=[_make_fact("m1", ["D1:3"])],
+        retrieval_mode="adaptive",
+        candidate_count=28,
+        reranked=False,
+    )
+    eval_res = evaluate_retrieval_query(
+        question_id="q1",
+        category=1,
+        gold_evidence_ids=["D1:3"],
+        retrieval_result=ret_res,
+        configured_budgets={"top_k": 10, "semantic_k": 30, "bm25_k": 30, "candidate_k": 30},
+    )
+
+    assert eval_res.candidate_count == 28
+    assert eval_res.configured_budgets["candidate_k"] == 30
+
+
+# 18. Reranker metadata is recorded
+def test_reranker_metadata_is_recorded():
+    ret_res = RetrievalResult(
+        memories=[_make_fact("m1", ["D1:3"])],
+        retrieval_mode="adaptive",
+        candidate_count=30,
+        reranked=True,
+        reranker_candidate_count=30,
+    )
+    eval_res = evaluate_retrieval_query(
+        question_id="q1",
+        category=1,
+        gold_evidence_ids=["D1:3"],
+        retrieval_result=ret_res,
+    )
+
+    assert eval_res.reranked is True
+    assert eval_res.reranker_candidate_count == 30

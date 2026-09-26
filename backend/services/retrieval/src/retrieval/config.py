@@ -12,7 +12,7 @@ if TYPE_CHECKING:
     from retrieval.reranker import AbstractReranker
     from retrieval.speaker_router import RoutingDecision
 
-RetrievalMode = Literal["flat", "hard", "soft", "adaptive"]
+RetrievalMode = Literal["flat", "hard", "soft", "adaptive", "oracle"]
 
 
 @dataclass
@@ -38,9 +38,10 @@ class RetrievalConfig:
     speaker: str | None = None
     target_speaker: str | None = None
     reference_time: datetime | str | None = None
+    oracle_speakers: list[str] | None = None
 
     def __post_init__(self) -> None:
-        valid_modes = {"flat", "hard", "soft", "adaptive"}
+        valid_modes = {"flat", "hard", "soft", "adaptive", "oracle"}
         if self.mode not in valid_modes:
             raise ValueError(
                 f"Invalid retrieval mode '{self.mode}'. Must be one of {valid_modes}"

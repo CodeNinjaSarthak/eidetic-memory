@@ -60,7 +60,15 @@ indent-style = "space"
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 addopts = "--import-mode=importlib"
-testpaths = ["backend", "eval"]
+testpaths = ["backend", "eval/tests"]
+pythonpath = [
+    "eval/src",
+    "backend/packages/config/src",
+    "backend/services/storage/src",
+    "backend/services/llm/src",
+    "backend/services/retrieval/src",
+    "backend/services/memory/src",
+]
 
 [dependency-groups]
 dev = [

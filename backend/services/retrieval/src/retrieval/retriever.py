@@ -470,6 +470,7 @@ class MemoryRetriever:
         reranker: AbstractReranker | None = None,
         available_speakers: list[str] | None = None,
         is_adaptive: bool = False,
+        override_routing_decision: RoutingDecision | None = None,
     ) -> tuple[
         list[MemoryFact],
         RoutingDecision | None,
@@ -517,10 +518,13 @@ class MemoryRetriever:
         all_bm25_results: list[BM25SearchResult] = []
         routing_decision: RoutingDecision | None = None
 
-        if is_adaptive:
-            if available_speakers is None:
-                available_speakers = await self._store.list_speakers(user_id=user_id)
-            routing_decision = route_speaker_query(query, available_speakers)
+        if override_routing_decision is not None or is_adaptive:
+            if override_routing_decision is not None:
+                routing_decision = override_routing_decision
+            else:
+                if available_speakers is None:
+                    available_speakers = await self._store.list_speakers(user_id=user_id)
+                routing_decision = route_speaker_query(query, available_speakers)
 
             if routing_decision.mode == "global" or len(routing_decision.speakers) <= 1:
                 spk = (
@@ -804,6 +808,32 @@ class MemoryRetriever:
                     use_reranker=use_reranker,
                     reranker=reranker,
                     is_adaptive=True,
+                )
+            )
+        elif config.mode == "oracle":
+            oracle_spks = config.oracle_speakers or []
+            if oracle_spks:
+                oracle_decision = RoutingDecision(mode="speaker", speakers=oracle_spks)
+            else:
+                oracle_decision = RoutingDecision(mode="global", speakers=[])
+            res_memories, decision, cand_count, pre_scores, r_scores, r_cand_count = (
+                await self._retrieve_pipeline(
+                    query=query,
+                    user_id=user_id,
+                    top_k=top_k,
+                    semantic_k=config.semantic_k,
+                    bm25_k=config.bm25_k,
+                    candidate_k=candidate_k,
+                    speaker=None,
+                    semantic_weight=config.semantic_weight,
+                    bm25_weight=config.bm25_weight,
+                    temporal_weight=config.temporal_weight,
+                    speaker_weight=config.speaker_weight,
+                    target_speaker=config.target_speaker,
+                    reference_time=config.reference_time,
+                    use_reranker=use_reranker,
+                    reranker=reranker,
+                    override_routing_decision=oracle_decision,
                 )
             )
         else:
