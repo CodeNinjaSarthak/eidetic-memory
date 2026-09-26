@@ -8,6 +8,11 @@ import httpx
 
 from llm.embeddings.base import AbstractEmbeddingService
 from retrieval.bm25 import BM25Index, BM25SearchResult
+from retrieval.speaker_router import (
+    AdaptiveRetrievalResult,
+    RoutingDecision,
+    route_speaker_query,
+)
 from retrieval.temporal import compute_session_temporal_score
 from storage.base import AbstractMemoryStore
 from storage.models import MemoryFact, MemorySearchResult
@@ -389,6 +394,33 @@ class MemoryRetriever:
             speaker=speaker,
         )
 
+        return self._fuse_and_rank_candidates(
+            query=query,
+            semantic_results=semantic_results,
+            bm25_results=bm25_results,
+            effective_top_k=effective_top_k,
+            norm_sem_weight=norm_sem_weight,
+            norm_bm25_weight=norm_bm25_weight,
+            norm_temporal_weight=norm_temporal_weight,
+            norm_speaker_weight=norm_speaker_weight,
+            target_speaker=target_speaker,
+            reference_time=reference_time,
+        )
+
+    def _fuse_and_rank_candidates(
+        self,
+        query: str,
+        semantic_results: list[MemorySearchResult],
+        bm25_results: list[BM25SearchResult],
+        effective_top_k: int,
+        norm_sem_weight: float,
+        norm_bm25_weight: float,
+        norm_temporal_weight: float,
+        norm_speaker_weight: float,
+        target_speaker: str | None = None,
+        reference_time: datetime | str | None = None,
+    ) -> list[MemoryFact]:
+        """Normalize branch scores, fuse candidate scores, compute temporal and speaker relevance, and rank deterministically."""
         norm_sem_map: dict[str, float] = {}
         if semantic_results:
             sem_scores = [r.score for r in semantic_results]
@@ -412,12 +444,13 @@ class MemoryRetriever:
         candidates: dict[str, _FusedCandidate] = {}
 
         for r in semantic_results:
-            candidates[r.fact.id] = _FusedCandidate(
-                memory_id=r.fact.id,
-                fact=r.fact,
-                semantic_score=r.score,
-                normalized_semantic_score=norm_sem_map.get(r.fact.id, 0.0),
-            )
+            if r.fact.id not in candidates or r.score > candidates[r.fact.id].semantic_score:
+                candidates[r.fact.id] = _FusedCandidate(
+                    memory_id=r.fact.id,
+                    fact=r.fact,
+                    semantic_score=r.score,
+                    normalized_semantic_score=norm_sem_map.get(r.fact.id, 0.0),
+                )
 
         for r in bm25_results:
             if r.fact.id in candidates:
@@ -462,6 +495,141 @@ class MemoryRetriever:
         )
 
         return [c.fact for c in sorted_candidates[:effective_top_k]]
+
+    async def retrieve_adaptive(
+        self,
+        query: str,
+        user_id: str,
+        top_k: int | None = None,
+        semantic_k: int | None = None,
+        bm25_k: int | None = None,
+        semantic_weight: float = 0.5,
+        bm25_weight: float = 0.5,
+        temporal_weight: float = 0.0,
+        speaker_weight: float = 0.0,
+        target_speaker: str | None = None,
+        reference_time: datetime | str | None = None,
+        available_speakers: list[str] | None = None,
+    ) -> AdaptiveRetrievalResult:
+        """Perform adaptive speaker-routed hybrid retrieval.
+
+        Args:
+            query: User search query string.
+            user_id: User identifier to scope search.
+            top_k: Final top-K memories to return (defaults to self._top_k).
+            semantic_k: Total raw candidate budget for semantic branch across routed speakers.
+            bm25_k: Total raw candidate budget for BM25 branch across routed speakers.
+            semantic_weight: Fusion weight for semantic score.
+            bm25_weight: Fusion weight for BM25 score.
+            temporal_weight: Fusion weight for temporal score.
+            speaker_weight: Fusion weight for soft speaker relevance (defaults to 0.0).
+            target_speaker: Query-side target speaker for soft scoring.
+            reference_time: Datetime anchor for temporal relevance score.
+            available_speakers: Optional explicit list of known speakers. Discovered via store if None.
+
+        Returns:
+            AdaptiveRetrievalResult containing retrieved memories and explicit RoutingDecision.
+        """
+        if available_speakers is None:
+            available_speakers = await self._store.list_speakers(user_id=user_id)
+
+        routing_decision = route_speaker_query(query, available_speakers)
+
+        if routing_decision.mode == "global" or len(routing_decision.speakers) <= 1:
+            speaker_filter = (
+                routing_decision.speakers[0]
+                if routing_decision.speakers
+                else None
+            )
+            memories = await self.retrieve_hybrid(
+                query=query,
+                user_id=user_id,
+                top_k=top_k,
+                semantic_k=semantic_k,
+                bm25_k=bm25_k,
+                speaker=speaker_filter,
+                semantic_weight=semantic_weight,
+                bm25_weight=bm25_weight,
+                temporal_weight=temporal_weight,
+                speaker_weight=speaker_weight,
+                target_speaker=target_speaker,
+                reference_time=reference_time,
+            )
+            return AdaptiveRetrievalResult(
+                memories=memories, routing_decision=routing_decision
+            )
+
+        if (
+            semantic_weight < 0
+            or bm25_weight < 0
+            or temporal_weight < 0
+            or speaker_weight < 0
+        ):
+            raise ValueError("Retrieval weights must be non-negative")
+        total_weight = (
+            semantic_weight + bm25_weight + temporal_weight + speaker_weight
+        )
+        if total_weight <= 0:
+            raise ValueError("At least one retrieval weight must be positive")
+
+        norm_sem_weight = semantic_weight / total_weight
+        norm_bm25_weight = bm25_weight / total_weight
+        norm_temporal_weight = temporal_weight / total_weight
+        norm_speaker_weight = speaker_weight / total_weight
+
+        effective_top_k = top_k if top_k is not None else self._top_k
+        effective_semantic_k = (
+            semantic_k if semantic_k is not None else effective_top_k
+        )
+        effective_bm25_k = bm25_k if bm25_k is not None else effective_top_k
+
+        num_speakers = len(routing_decision.speakers)
+        base_sem_k = effective_semantic_k // num_speakers
+        rem_sem_k = effective_semantic_k % num_speakers
+
+        base_bm25_k = effective_bm25_k // num_speakers
+        rem_bm25_k = effective_bm25_k % num_speakers
+
+        all_semantic_results: list[MemorySearchResult] = []
+        all_bm25_results: list[BM25SearchResult] = []
+
+        for i, spk in enumerate(routing_decision.speakers):
+            spk_sem_k = base_sem_k + (1 if i < rem_sem_k else 0)
+            if spk_sem_k > 0:
+                sem_res = await self._execute_semantic_scored(
+                    query=query,
+                    user_id=user_id,
+                    top_k=spk_sem_k,
+                    speaker=spk,
+                )
+                all_semantic_results.extend(sem_res)
+
+            spk_bm25_k = base_bm25_k + (1 if i < rem_bm25_k else 0)
+            if spk_bm25_k > 0:
+                bm25_res = await self.retrieve_bm25_scored(
+                    query=query,
+                    user_id=user_id,
+                    top_k=spk_bm25_k,
+                    speaker=spk,
+                )
+                all_bm25_results.extend(bm25_res)
+
+        memories = self._fuse_and_rank_candidates(
+            query=query,
+            semantic_results=all_semantic_results,
+            bm25_results=all_bm25_results,
+            effective_top_k=effective_top_k,
+            norm_sem_weight=norm_sem_weight,
+            norm_bm25_weight=norm_bm25_weight,
+            norm_temporal_weight=norm_temporal_weight,
+            norm_speaker_weight=norm_speaker_weight,
+            target_speaker=target_speaker,
+            reference_time=reference_time,
+        )
+
+        return AdaptiveRetrievalResult(
+            memories=memories, routing_decision=routing_decision
+        )
 
 
     async def retrieve(

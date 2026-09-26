@@ -67,3 +67,15 @@ class AbstractMemoryStore(ABC):
     async def list_all(self, user_id: str) -> list[MemoryFact]:
         """Return all facts for a user, ordered by created_at descending."""
 
+    async def list_speakers(self, user_id: str) -> list[str]:
+        """Return distinct non-null speaker names for a given user."""
+        facts = await self.list_all(user_id)
+        speakers: set[str] = set()
+        for fact in facts:
+            if isinstance(fact.metadata, dict):
+                spk = fact.metadata.get("speaker")
+                if spk and isinstance(spk, str):
+                    speakers.add(spk)
+        return sorted(list(speakers))
+
+

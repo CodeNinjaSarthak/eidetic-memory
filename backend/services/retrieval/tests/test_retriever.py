@@ -10,6 +10,8 @@ from retrieval.retriever import (
     NEUTRAL_SPEAKER_SCORE,
     compute_speaker_score,
 )
+from retrieval.speaker_router import RoutingDecision
+from storage.base import AbstractMemoryStore
 from storage.models import MemoryFact
 
 # ---------------------------------------------------------------------------
@@ -32,7 +34,7 @@ class FakeEmbeddingService:
         return [await self.embed(t) for t in texts]
 
 
-class FakeMemoryStore:
+class FakeMemoryStore(AbstractMemoryStore):
     """Returns pre-configured facts from search and list, records call arguments."""
 
     def __init__(
@@ -1079,22 +1081,170 @@ async def test_soft_speaker_deterministic_ordering():
 
 
 @pytest.mark.asyncio
-async def test_hard_speaker_isolation_remains_unchanged():
-    """retrieve_for_speaker() and speaker= parameter continue to enforce hard isolation."""
-    fact_alice = MemoryFact(user_id="u1", content="Alice expert", metadata={"speaker": "Alice"})
-    fact_bob = MemoryFact(user_id="u1", content="Bob expert", metadata={"speaker": "Bob"})
+async def test_adaptive_global_retrieval_uses_no_speaker_filter():
+    """Requirement 10G: Adaptive global routing applies no speaker filter to store queries."""
+    fact_1 = MemoryFact(user_id="u1", content="Global fact 1", metadata={"speaker": "Alice"})
+    fact_2 = MemoryFact(user_id="u1", content="Global fact 2", metadata={"speaker": "Bob"})
+
+    store = FakeMemoryStore(facts=[fact_1, fact_2])
+    embedder = FakeEmbeddingService()
+    retriever = MemoryRetriever(store=store, embedding_service=embedder)
+
+    result = await retriever.retrieve_adaptive(
+        query="What happened yesterday?",
+        user_id="u1",
+        available_speakers=["Alice", "Bob"],
+    )
+
+    assert result.routing_decision.mode == "global"
+    assert result.routing_decision.speakers == []
+    assert len(result.memories) == 2
+    assert store.search_scored_calls[0]["speaker"] is None
+    assert store.list_calls[0]["speaker"] is None
+
+
+@pytest.mark.asyncio
+async def test_adaptive_single_speaker_retrieval_applies_hard_filter():
+    """Requirement 10H: Adaptive single-speaker routing applies hard filter for matched speaker."""
+    fact_alice = MemoryFact(user_id="u1", content="Alice notes", metadata={"speaker": "Alice"})
+    fact_bob = MemoryFact(user_id="u1", content="Bob notes", metadata={"speaker": "Bob"})
 
     store = FakeMemoryStore(facts=[fact_alice, fact_bob])
     embedder = FakeEmbeddingService()
     retriever = MemoryRetriever(store=store, embedding_service=embedder)
 
-    results_for_speaker = await retriever.retrieve_for_speaker(query="expert", user_id="u1", speaker="Alice")
-    assert len(results_for_speaker) == 1
-    assert results_for_speaker[0].metadata["speaker"] == "Alice"
+    result = await retriever.retrieve_adaptive(
+        query="What did Alice say?",
+        user_id="u1",
+        available_speakers=["Alice", "Bob"],
+    )
 
-    results_hard_hybrid = await retriever.retrieve_hybrid(query="expert", user_id="u1", speaker="Alice")
-    assert len(results_hard_hybrid) == 1
-    assert results_hard_hybrid[0].metadata["speaker"] == "Alice"
+    assert result.routing_decision.mode == "speaker"
+    assert result.routing_decision.speakers == ["Alice"]
+    assert len(result.memories) == 1
+    assert result.memories[0].metadata["speaker"] == "Alice"
+    assert store.search_scored_calls[0]["speaker"] == "Alice"
+
+
+@pytest.mark.asyncio
+async def test_adaptive_multi_speaker_retrieval_applies_all_filters_and_candidate_budgets():
+    """Requirement 10I & 10J: Multi-speaker routing queries each speaker pool under a fixed total candidate budget."""
+    fact_alice = MemoryFact(id="f_alice", user_id="u1", content="Alice status", metadata={"speaker": "Alice"})
+    fact_bob = MemoryFact(id="f_bob", user_id="u1", content="Bob status", metadata={"speaker": "Bob"})
+
+    store = FakeMemoryStore(facts=[fact_alice, fact_bob])
+    embedder = FakeEmbeddingService()
+    retriever = MemoryRetriever(store=store, embedding_service=embedder)
+
+    # total candidate budgets: semantic_k=10, bm25_k=10 over 2 speakers -> 5 per speaker
+    result = await retriever.retrieve_adaptive(
+        query="What did Alice and Bob discuss?",
+        user_id="u1",
+        semantic_k=10,
+        bm25_k=10,
+        top_k=5,
+        available_speakers=["Alice", "Bob"],
+    )
+
+    assert result.routing_decision.mode == "speaker"
+    assert result.routing_decision.speakers == ["Alice", "Bob"]
+
+    # Verify search_scored calls per speaker
+    searched_speakers = [c["speaker"] for c in store.search_scored_calls]
+    assert "Alice" in searched_speakers
+    assert "Bob" in searched_speakers
+
+    # Total semantic budget per speaker: floor(10/2) = 5
+    for call in store.search_scored_calls:
+        assert call["top_k"] == 5
+
+    total_semantic_k = sum(c["top_k"] for c in store.search_scored_calls)
+    assert total_semantic_k == 10
+
+
+@pytest.mark.asyncio
+async def test_adaptive_fixed_top_k_and_global_merging():
+    """Requirement 10K & 10L: Final top_k is respected and candidates from multiple routed speakers are globally merged & ranked."""
+    f_alice_high = MemoryFact(id="alice_high", user_id="u1", content="Alice high relevance", metadata={"speaker": "Alice"})
+    f_alice_low = MemoryFact(id="alice_low", user_id="u1", content="Alice low relevance", metadata={"speaker": "Alice"})
+    f_bob_top = MemoryFact(id="bob_top", user_id="u1", content="Bob top relevance", metadata={"speaker": "Bob"})
+    f_bob_low = MemoryFact(id="bob_low", user_id="u1", content="Bob low relevance", metadata={"speaker": "Bob"})
+
+    store = FakeMemoryStore(
+        facts=[f_alice_high, f_alice_low, f_bob_top, f_bob_low],
+        scores={
+            f_bob_top.id: 0.95,
+            f_alice_high.id: 0.85,
+            f_alice_low.id: 0.40,
+            f_bob_low.id: 0.20,
+        },
+    )
+    embedder = FakeEmbeddingService()
+    retriever = MemoryRetriever(store=store, embedding_service=embedder)
+
+    result = await retriever.retrieve_adaptive(
+        query="Alice and Bob project meeting",
+        user_id="u1",
+        top_k=2,  # Fixed top_k = 2
+        semantic_k=4,
+        semantic_weight=1.0,
+        bm25_weight=0.0,
+        available_speakers=["Alice", "Bob"],
+    )
+
+    assert len(result.memories) == 2
+    assert result.memories[0].id == f_bob_top.id
+    assert result.memories[1].id == f_alice_high.id
+
+
+@pytest.mark.asyncio
+async def test_adaptive_deterministic_routing_and_ordering():
+    """Requirement 10M: Adaptive retrieval routing and final ranking are strictly deterministic."""
+    f1 = MemoryFact(id="fact_b", user_id="u1", content="Shared topic", metadata={"speaker": "Alice"})
+    f2 = MemoryFact(id="fact_a", user_id="u1", content="Shared topic", metadata={"speaker": "Bob"})
+
+    store = FakeMemoryStore(
+        facts=[f1, f2],
+        scores={f1.id: 0.5, f2.id: 0.5},
+    )
+    embedder = FakeEmbeddingService()
+    retriever = MemoryRetriever(store=store, embedding_service=embedder)
+
+    result_1 = await retriever.retrieve_adaptive(
+        query="Alice and Bob shared topic",
+        user_id="u1",
+        available_speakers=["Alice", "Bob"],
+    )
+
+    result_2 = await retriever.retrieve_adaptive(
+        query="Alice and Bob shared topic",
+        user_id="u1",
+        available_speakers=["Alice", "Bob"],
+    )
+
+    assert result_1.routing_decision == result_2.routing_decision
+    assert [f.id for f in result_1.memories] == [f.id for f in result_2.memories]
+    assert [f.id for f in result_1.memories] == ["fact_a", "fact_b"]  # Sorted by fact.id on score tie
+
+
+@pytest.mark.asyncio
+async def test_adaptive_discovers_available_speakers_from_store():
+    """Requirement 9 & 10N: Automatically discovers available speakers from store if available_speakers is None."""
+    fact_charlie = MemoryFact(user_id="u1", content="Charlie note", metadata={"speaker": "Charlie"})
+    store = FakeMemoryStore(facts=[fact_charlie])
+    embedder = FakeEmbeddingService()
+    retriever = MemoryRetriever(store=store, embedding_service=embedder)
+
+    result = await retriever.retrieve_adaptive(
+        query="What did Charlie write?",
+        user_id="u1",
+        available_speakers=None,
+    )
+
+    assert result.routing_decision == RoutingDecision(mode="speaker", speakers=["Charlie"])
+    assert len(result.memories) == 1
+    assert result.memories[0].id == fact_charlie.id
+
 
 
 
