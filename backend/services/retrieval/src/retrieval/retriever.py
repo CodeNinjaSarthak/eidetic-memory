@@ -3,11 +3,18 @@ import asyncio
 from datetime import datetime
 import logging
 import time
+from typing import Literal
 
 import httpx
 
 from llm.embeddings.base import AbstractEmbeddingService
 from retrieval.bm25 import BM25Index, BM25SearchResult
+from retrieval.config import RetrievalConfig, RetrievalResult
+from retrieval.reranker import (
+    DEFAULT_RERANKER_MODEL,
+    AbstractReranker,
+    CrossEncoderReranker,
+)
 from retrieval.speaker_router import (
     AdaptiveRetrievalResult,
     RoutingDecision,
@@ -16,8 +23,6 @@ from retrieval.speaker_router import (
 from retrieval.temporal import compute_session_temporal_score
 from storage.base import AbstractMemoryStore
 from storage.models import MemoryFact, MemorySearchResult
-
-from typing import Literal
 
 logger = logging.getLogger(__name__)
 
@@ -51,7 +56,6 @@ class _FusedCandidate:
     normalized_semantic_score: float = 0.0
     normalized_bm25_score: float = 0.0
     fused_score: float = 0.0
-
 
 
 class JinaRateLimiter:
@@ -141,7 +145,7 @@ def _has_importance_scores(facts: list[MemoryFact]) -> bool:
 
 
 class MemoryRetriever:
-    """Embeds a query, searches the vector store, and optionally re-ranks by importance."""
+    """Embeds a query, searches the vector store, and optionally re-ranks by importance or cross-encoder."""
 
     def __init__(
         self,
@@ -152,6 +156,7 @@ class MemoryRetriever:
         jina_api_key: str | None = None,
         reranker_fetch_multiplier: int = 3,
         mode: RetrievalMode = "flat",
+        reranker: AbstractReranker | None = None,
     ) -> None:
         self._store = store
         self._embedding_service = embedding_service
@@ -160,6 +165,7 @@ class MemoryRetriever:
         self._jina_api_key = jina_api_key
         self._reranker_fetch_multiplier = reranker_fetch_multiplier
         self._mode: RetrievalMode = mode
+        self._reranker = reranker
 
     async def _jina_rerank(
         self,
@@ -197,7 +203,9 @@ class MemoryRetriever:
                         wait = base_delay * (2 ** attempt)
                         logger.warning(
                             "Jina rate limit hit, retrying in %.1fs (attempt %d/%d)",
-                            wait, attempt + 1, max_retries,
+                            wait,
+                            attempt + 1,
+                            max_retries,
                         )
                         await asyncio.sleep(wait)
                         continue
@@ -210,11 +218,16 @@ class MemoryRetriever:
                     return reranked
             except httpx.HTTPStatusError as e:
                 if e.response.status_code == 403:
-                    logger.warning("Jina quota exhausted (403), falling back to vector order permanently")
+                    logger.warning(
+                        "Jina quota exhausted (403), falling back to vector order permanently"
+                    )
                     self._jina_api_key = None
                     return facts[:top_k]
                 if attempt == max_retries - 1:
-                    logger.error("Jina reranker failed after %d attempts, falling back to vector order", max_retries)
+                    logger.error(
+                        "Jina reranker failed after %d attempts, falling back to vector order",
+                        max_retries,
+                    )
                     return facts[:top_k]
                 raise
 
@@ -324,102 +337,18 @@ class MemoryRetriever:
             speaker=speaker,
         )
 
-    async def retrieve_hybrid(
-        self,
-        query: str,
-        user_id: str,
-        top_k: int | None = None,
-        semantic_k: int | None = None,
-        bm25_k: int | None = None,
-        speaker: str | None = None,
-        semantic_weight: float = 0.5,
-        bm25_weight: float = 0.5,
-        temporal_weight: float = 0.0,
-        speaker_weight: float = 0.0,
-        target_speaker: str | None = None,
-        reference_time: datetime | str | None = None,
-    ) -> list[MemoryFact]:
-        """Perform hybrid (semantic + BM25 + temporal + soft speaker) retrieval with candidate score fusion.
-
-        Args:
-            query: Natural language search query.
-            user_id: User identifier.
-            top_k: Final top-K candidates to return (defaults to self._top_k).
-            semantic_k: Raw candidate budget for semantic branch.
-            bm25_k: Raw candidate budget for BM25 branch.
-            speaker: Optional hard speaker filter applied to both branches.
-            semantic_weight: Weight for semantic similarity score.
-            bm25_weight: Weight for BM25 score.
-            temporal_weight: Weight for temporal relevance score.
-            speaker_weight: Weight for soft speaker relevance score.
-            target_speaker: Query-side target speaker for soft speaker scoring.
-            reference_time: Explicit session/conversation reference datetime.
-
-        Returns:
-            List of MemoryFact objects up to top_k, ordered by fused retrieval score.
-        """
-        if (
-            semantic_weight < 0
-            or bm25_weight < 0
-            or temporal_weight < 0
-            or speaker_weight < 0
-        ):
-            raise ValueError("Retrieval weights must be non-negative")
-        total_weight = (
-            semantic_weight + bm25_weight + temporal_weight + speaker_weight
-        )
-        if total_weight <= 0:
-            raise ValueError("At least one retrieval weight must be positive")
-
-        norm_sem_weight = semantic_weight / total_weight
-        norm_bm25_weight = bm25_weight / total_weight
-        norm_temporal_weight = temporal_weight / total_weight
-        norm_speaker_weight = speaker_weight / total_weight
-
-        effective_top_k = top_k if top_k is not None else self._top_k
-        effective_semantic_k = semantic_k if semantic_k is not None else effective_top_k
-        effective_bm25_k = bm25_k if bm25_k is not None else effective_top_k
-
-        semantic_results = await self._execute_semantic_scored(
-            query=query,
-            user_id=user_id,
-            top_k=effective_semantic_k,
-            speaker=speaker,
-        )
-
-        bm25_results = await self.retrieve_bm25_scored(
-            query=query,
-            user_id=user_id,
-            top_k=effective_bm25_k,
-            speaker=speaker,
-        )
-
-        return self._fuse_and_rank_candidates(
-            query=query,
-            semantic_results=semantic_results,
-            bm25_results=bm25_results,
-            effective_top_k=effective_top_k,
-            norm_sem_weight=norm_sem_weight,
-            norm_bm25_weight=norm_bm25_weight,
-            norm_temporal_weight=norm_temporal_weight,
-            norm_speaker_weight=norm_speaker_weight,
-            target_speaker=target_speaker,
-            reference_time=reference_time,
-        )
-
-    def _fuse_and_rank_candidates(
+    def _fuse_candidates(
         self,
         query: str,
         semantic_results: list[MemorySearchResult],
         bm25_results: list[BM25SearchResult],
-        effective_top_k: int,
         norm_sem_weight: float,
         norm_bm25_weight: float,
         norm_temporal_weight: float,
         norm_speaker_weight: float,
         target_speaker: str | None = None,
         reference_time: datetime | str | None = None,
-    ) -> list[MemoryFact]:
+    ) -> list[_FusedCandidate]:
         """Normalize branch scores, fuse candidate scores, compute temporal and speaker relevance, and rank deterministically."""
         norm_sem_map: dict[str, float] = {}
         if semantic_results:
@@ -493,72 +422,63 @@ class MemoryRetriever:
             candidates.values(),
             key=lambda c: (-c.fused_score, c.fact.id),
         )
+        return sorted_candidates
 
-        return [c.fact for c in sorted_candidates[:effective_top_k]]
+    def _fuse_and_rank_candidates(
+        self,
+        query: str,
+        semantic_results: list[MemorySearchResult],
+        bm25_results: list[BM25SearchResult],
+        effective_top_k: int,
+        norm_sem_weight: float,
+        norm_bm25_weight: float,
+        norm_temporal_weight: float,
+        norm_speaker_weight: float,
+        target_speaker: str | None = None,
+        reference_time: datetime | str | None = None,
+    ) -> list[MemoryFact]:
+        """Normalize branch scores, fuse candidate scores, compute temporal and speaker relevance, and rank deterministically."""
+        fused = self._fuse_candidates(
+            query=query,
+            semantic_results=semantic_results,
+            bm25_results=bm25_results,
+            norm_sem_weight=norm_sem_weight,
+            norm_bm25_weight=norm_bm25_weight,
+            norm_temporal_weight=norm_temporal_weight,
+            norm_speaker_weight=norm_speaker_weight,
+            target_speaker=target_speaker,
+            reference_time=reference_time,
+        )
+        return [c.fact for c in fused[:effective_top_k]]
 
-    async def retrieve_adaptive(
+    async def _retrieve_pipeline(
         self,
         query: str,
         user_id: str,
-        top_k: int | None = None,
+        top_k: int,
         semantic_k: int | None = None,
         bm25_k: int | None = None,
+        candidate_k: int | None = None,
+        speaker: str | None = None,
         semantic_weight: float = 0.5,
         bm25_weight: float = 0.5,
         temporal_weight: float = 0.0,
         speaker_weight: float = 0.0,
         target_speaker: str | None = None,
         reference_time: datetime | str | None = None,
+        use_reranker: bool = False,
+        reranker: AbstractReranker | None = None,
         available_speakers: list[str] | None = None,
-    ) -> AdaptiveRetrievalResult:
-        """Perform adaptive speaker-routed hybrid retrieval.
-
-        Args:
-            query: User search query string.
-            user_id: User identifier to scope search.
-            top_k: Final top-K memories to return (defaults to self._top_k).
-            semantic_k: Total raw candidate budget for semantic branch across routed speakers.
-            bm25_k: Total raw candidate budget for BM25 branch across routed speakers.
-            semantic_weight: Fusion weight for semantic score.
-            bm25_weight: Fusion weight for BM25 score.
-            temporal_weight: Fusion weight for temporal score.
-            speaker_weight: Fusion weight for soft speaker relevance (defaults to 0.0).
-            target_speaker: Query-side target speaker for soft scoring.
-            reference_time: Datetime anchor for temporal relevance score.
-            available_speakers: Optional explicit list of known speakers. Discovered via store if None.
-
-        Returns:
-            AdaptiveRetrievalResult containing retrieved memories and explicit RoutingDecision.
-        """
-        if available_speakers is None:
-            available_speakers = await self._store.list_speakers(user_id=user_id)
-
-        routing_decision = route_speaker_query(query, available_speakers)
-
-        if routing_decision.mode == "global" or len(routing_decision.speakers) <= 1:
-            speaker_filter = (
-                routing_decision.speakers[0]
-                if routing_decision.speakers
-                else None
-            )
-            memories = await self.retrieve_hybrid(
-                query=query,
-                user_id=user_id,
-                top_k=top_k,
-                semantic_k=semantic_k,
-                bm25_k=bm25_k,
-                speaker=speaker_filter,
-                semantic_weight=semantic_weight,
-                bm25_weight=bm25_weight,
-                temporal_weight=temporal_weight,
-                speaker_weight=speaker_weight,
-                target_speaker=target_speaker,
-                reference_time=reference_time,
-            )
-            return AdaptiveRetrievalResult(
-                memories=memories, routing_decision=routing_decision
-            )
-
+        is_adaptive: bool = False,
+    ) -> tuple[
+        list[MemoryFact],
+        RoutingDecision | None,
+        int,
+        dict[str, float] | None,
+        dict[str, float] | None,
+        int,
+    ]:
+        """Unified internal pipeline executing candidate retrieval, fusion, and optional reranking."""
         if (
             semantic_weight < 0
             or bm25_weight < 0
@@ -577,48 +497,80 @@ class MemoryRetriever:
         norm_temporal_weight = temporal_weight / total_weight
         norm_speaker_weight = speaker_weight / total_weight
 
-        effective_top_k = top_k if top_k is not None else self._top_k
-        effective_semantic_k = (
-            semantic_k if semantic_k is not None else effective_top_k
+        effective_candidate_k = (
+            candidate_k
+            if candidate_k is not None
+            else max(top_k, semantic_k or 0, bm25_k or 0)
         )
-        effective_bm25_k = bm25_k if bm25_k is not None else effective_top_k
-
-        num_speakers = len(routing_decision.speakers)
-        base_sem_k = effective_semantic_k // num_speakers
-        rem_sem_k = effective_semantic_k % num_speakers
-
-        base_bm25_k = effective_bm25_k // num_speakers
-        rem_bm25_k = effective_bm25_k % num_speakers
+        effective_semantic_k = (
+            semantic_k
+            if semantic_k is not None
+            else (effective_candidate_k if use_reranker else top_k)
+        )
+        effective_bm25_k = (
+            bm25_k
+            if bm25_k is not None
+            else (effective_candidate_k if use_reranker else top_k)
+        )
 
         all_semantic_results: list[MemorySearchResult] = []
         all_bm25_results: list[BM25SearchResult] = []
+        routing_decision: RoutingDecision | None = None
 
-        for i, spk in enumerate(routing_decision.speakers):
-            spk_sem_k = base_sem_k + (1 if i < rem_sem_k else 0)
-            if spk_sem_k > 0:
-                sem_res = await self._execute_semantic_scored(
-                    query=query,
-                    user_id=user_id,
-                    top_k=spk_sem_k,
-                    speaker=spk,
+        if is_adaptive:
+            if available_speakers is None:
+                available_speakers = await self._store.list_speakers(user_id=user_id)
+            routing_decision = route_speaker_query(query, available_speakers)
+
+            if routing_decision.mode == "global" or len(routing_decision.speakers) <= 1:
+                spk = (
+                    routing_decision.speakers[0]
+                    if routing_decision.speakers
+                    else None
                 )
-                all_semantic_results.extend(sem_res)
+                if effective_semantic_k > 0:
+                    all_semantic_results = await self._execute_semantic_scored(
+                        query=query, user_id=user_id, top_k=effective_semantic_k, speaker=spk
+                    )
+                if effective_bm25_k > 0:
+                    all_bm25_results = await self.retrieve_bm25_scored(
+                        query=query, user_id=user_id, top_k=effective_bm25_k, speaker=spk
+                    )
+            else:
+                num_speakers = len(routing_decision.speakers)
+                base_sem_k = effective_semantic_k // num_speakers
+                rem_sem_k = effective_semantic_k % num_speakers
+                base_bm25_k = effective_bm25_k // num_speakers
+                rem_bm25_k = effective_bm25_k % num_speakers
 
-            spk_bm25_k = base_bm25_k + (1 if i < rem_bm25_k else 0)
-            if spk_bm25_k > 0:
-                bm25_res = await self.retrieve_bm25_scored(
-                    query=query,
-                    user_id=user_id,
-                    top_k=spk_bm25_k,
-                    speaker=spk,
+                for i, spk in enumerate(routing_decision.speakers):
+                    spk_sem_k = base_sem_k + (1 if i < rem_sem_k else 0)
+                    if spk_sem_k > 0:
+                        sem_res = await self._execute_semantic_scored(
+                            query=query, user_id=user_id, top_k=spk_sem_k, speaker=spk
+                        )
+                        all_semantic_results.extend(sem_res)
+
+                    spk_bm25_k = base_bm25_k + (1 if i < rem_bm25_k else 0)
+                    if spk_bm25_k > 0:
+                        bm25_res = await self.retrieve_bm25_scored(
+                            query=query, user_id=user_id, top_k=spk_bm25_k, speaker=spk
+                        )
+                        all_bm25_results.extend(bm25_res)
+        else:
+            if effective_semantic_k > 0:
+                all_semantic_results = await self._execute_semantic_scored(
+                    query=query, user_id=user_id, top_k=effective_semantic_k, speaker=speaker
                 )
-                all_bm25_results.extend(bm25_res)
+            if effective_bm25_k > 0:
+                all_bm25_results = await self.retrieve_bm25_scored(
+                    query=query, user_id=user_id, top_k=effective_bm25_k, speaker=speaker
+                )
 
-        memories = self._fuse_and_rank_candidates(
+        all_fused = self._fuse_candidates(
             query=query,
             semantic_results=all_semantic_results,
             bm25_results=all_bm25_results,
-            effective_top_k=effective_top_k,
             norm_sem_weight=norm_sem_weight,
             norm_bm25_weight=norm_bm25_weight,
             norm_temporal_weight=norm_temporal_weight,
@@ -626,11 +578,250 @@ class MemoryRetriever:
             target_speaker=target_speaker,
             reference_time=reference_time,
         )
+        candidate_count = len(all_fused)
 
-        return AdaptiveRetrievalResult(
-            memories=memories, routing_decision=routing_decision
+        fused_candidates = (
+            all_fused[:effective_candidate_k] if use_reranker else all_fused[:top_k]
+        )
+        pre_rerank_scores = {c.fact.id: c.fused_score for c in fused_candidates}
+
+        if use_reranker:
+            active_reranker = reranker or self._reranker
+            if active_reranker is None:
+                active_reranker = CrossEncoderReranker(model_name=DEFAULT_RERANKER_MODEL)
+
+            candidate_facts = [c.fact for c in fused_candidates]
+            scored_pairs = await active_reranker.rerank_scored(
+                query=query, candidates=candidate_facts, top_k=top_k
+            )
+            memories = [fact for fact, _score in scored_pairs]
+            reranker_scores = {fact.id: score for fact, score in scored_pairs}
+            reranker_candidate_count = len(candidate_facts)
+        else:
+            memories = [c.fact for c in fused_candidates[:top_k]]
+            reranker_scores = None
+            reranker_candidate_count = 0
+
+        return (
+            memories,
+            routing_decision,
+            candidate_count,
+            pre_rerank_scores,
+            reranker_scores,
+            reranker_candidate_count,
         )
 
+    async def retrieve_hybrid(
+        self,
+        query: str,
+        user_id: str,
+        top_k: int | None = None,
+        semantic_k: int | None = None,
+        bm25_k: int | None = None,
+        speaker: str | None = None,
+        semantic_weight: float = 0.5,
+        bm25_weight: float = 0.5,
+        temporal_weight: float = 0.0,
+        speaker_weight: float = 0.0,
+        target_speaker: str | None = None,
+        reference_time: datetime | str | None = None,
+        use_reranker: bool = False,
+        reranker: AbstractReranker | None = None,
+        candidate_k: int | None = None,
+    ) -> list[MemoryFact]:
+        """Perform hybrid (semantic + BM25 + temporal + soft speaker) retrieval with optional reranking."""
+        effective_top_k = top_k if top_k is not None else self._top_k
+        memories, _, _, _, _, _ = await self._retrieve_pipeline(
+            query=query,
+            user_id=user_id,
+            top_k=effective_top_k,
+            semantic_k=semantic_k,
+            bm25_k=bm25_k,
+            candidate_k=candidate_k,
+            speaker=speaker,
+            semantic_weight=semantic_weight,
+            bm25_weight=bm25_weight,
+            temporal_weight=temporal_weight,
+            speaker_weight=speaker_weight,
+            target_speaker=target_speaker,
+            reference_time=reference_time,
+            use_reranker=use_reranker,
+            reranker=reranker,
+            is_adaptive=False,
+        )
+        return memories
+
+    async def retrieve_adaptive(
+        self,
+        query: str,
+        user_id: str,
+        top_k: int | None = None,
+        semantic_k: int | None = None,
+        bm25_k: int | None = None,
+        semantic_weight: float = 0.5,
+        bm25_weight: float = 0.5,
+        temporal_weight: float = 0.0,
+        speaker_weight: float = 0.0,
+        target_speaker: str | None = None,
+        reference_time: datetime | str | None = None,
+        available_speakers: list[str] | None = None,
+        use_reranker: bool = False,
+        reranker: AbstractReranker | None = None,
+        candidate_k: int | None = None,
+    ) -> AdaptiveRetrievalResult:
+        """Perform adaptive speaker-routed hybrid retrieval with optional reranking."""
+        effective_top_k = top_k if top_k is not None else self._top_k
+        memories, routing_decision, _, _, _, _ = await self._retrieve_pipeline(
+            query=query,
+            user_id=user_id,
+            top_k=effective_top_k,
+            semantic_k=semantic_k,
+            bm25_k=bm25_k,
+            candidate_k=candidate_k,
+            speaker=None,
+            semantic_weight=semantic_weight,
+            bm25_weight=bm25_weight,
+            temporal_weight=temporal_weight,
+            speaker_weight=speaker_weight,
+            target_speaker=target_speaker,
+            reference_time=reference_time,
+            use_reranker=use_reranker,
+            reranker=reranker,
+            available_speakers=available_speakers,
+            is_adaptive=True,
+        )
+        return AdaptiveRetrievalResult(
+            memories=memories,
+            routing_decision=routing_decision or RoutingDecision(mode="global", speakers=[]),
+        )
+
+    async def retrieve_with_config(
+        self,
+        query: str,
+        user_id: str,
+        config: RetrievalConfig | None = None,
+    ) -> RetrievalResult:
+        """Execute retrieval using unified RetrievalConfig and return detailed RetrievalResult."""
+        if config is None:
+            config = RetrievalConfig()
+
+        start_time = time.monotonic()
+        top_k = config.top_k
+        candidate_k = config.candidate_k
+        use_reranker = config.use_reranker
+        reranker = config.reranker
+
+        if use_reranker and reranker is None:
+            if self._reranker is not None:
+                reranker = self._reranker
+            elif config.reranker_model_name:
+                reranker = CrossEncoderReranker(model_name=config.reranker_model_name)
+            else:
+                reranker = CrossEncoderReranker(model_name=DEFAULT_RERANKER_MODEL)
+
+        if config.mode == "flat":
+            res_memories, decision, cand_count, pre_scores, r_scores, r_cand_count = (
+                await self._retrieve_pipeline(
+                    query=query,
+                    user_id=user_id,
+                    top_k=top_k,
+                    semantic_k=config.semantic_k,
+                    bm25_k=config.bm25_k,
+                    candidate_k=candidate_k,
+                    speaker=None,
+                    semantic_weight=config.semantic_weight,
+                    bm25_weight=config.bm25_weight,
+                    temporal_weight=config.temporal_weight,
+                    speaker_weight=config.speaker_weight,
+                    target_speaker=config.target_speaker,
+                    reference_time=config.reference_time,
+                    use_reranker=use_reranker,
+                    reranker=reranker,
+                    is_adaptive=False,
+                )
+            )
+        elif config.mode == "hard":
+            if config.speaker is None:
+                raise ValueError("speaker must be specified in config for 'hard' retrieval mode")
+            res_memories, decision, cand_count, pre_scores, r_scores, r_cand_count = (
+                await self._retrieve_pipeline(
+                    query=query,
+                    user_id=user_id,
+                    top_k=top_k,
+                    semantic_k=config.semantic_k,
+                    bm25_k=config.bm25_k,
+                    candidate_k=candidate_k,
+                    speaker=config.speaker,
+                    semantic_weight=config.semantic_weight,
+                    bm25_weight=config.bm25_weight,
+                    temporal_weight=config.temporal_weight,
+                    speaker_weight=config.speaker_weight,
+                    target_speaker=config.target_speaker,
+                    reference_time=config.reference_time,
+                    use_reranker=use_reranker,
+                    reranker=reranker,
+                    is_adaptive=False,
+                )
+            )
+        elif config.mode == "soft":
+            target_spk = config.target_speaker or config.speaker
+            res_memories, decision, cand_count, pre_scores, r_scores, r_cand_count = (
+                await self._retrieve_pipeline(
+                    query=query,
+                    user_id=user_id,
+                    top_k=top_k,
+                    semantic_k=config.semantic_k,
+                    bm25_k=config.bm25_k,
+                    candidate_k=candidate_k,
+                    speaker=None,
+                    semantic_weight=config.semantic_weight,
+                    bm25_weight=config.bm25_weight,
+                    temporal_weight=config.temporal_weight,
+                    speaker_weight=config.speaker_weight,
+                    target_speaker=target_spk,
+                    reference_time=config.reference_time,
+                    use_reranker=use_reranker,
+                    reranker=reranker,
+                    is_adaptive=False,
+                )
+            )
+        elif config.mode == "adaptive":
+            res_memories, decision, cand_count, pre_scores, r_scores, r_cand_count = (
+                await self._retrieve_pipeline(
+                    query=query,
+                    user_id=user_id,
+                    top_k=top_k,
+                    semantic_k=config.semantic_k,
+                    bm25_k=config.bm25_k,
+                    candidate_k=candidate_k,
+                    speaker=None,
+                    semantic_weight=config.semantic_weight,
+                    bm25_weight=config.bm25_weight,
+                    temporal_weight=config.temporal_weight,
+                    speaker_weight=config.speaker_weight,
+                    target_speaker=config.target_speaker,
+                    reference_time=config.reference_time,
+                    use_reranker=use_reranker,
+                    reranker=reranker,
+                    is_adaptive=True,
+                )
+            )
+        else:
+            raise ValueError(f"Unsupported retrieval mode: {config.mode}")
+
+        elapsed_ms = (time.monotonic() - start_time) * 1000.0
+
+        return RetrievalResult(
+            memories=res_memories,
+            retrieval_mode=config.mode,
+            routing_decision=decision,
+            candidate_count=cand_count,
+            reranked=use_reranker,
+            reranker_candidate_count=r_cand_count,
+            pre_rerank_scores=pre_scores,
+            reranker_scores=r_scores,
+            latency_ms=elapsed_ms,
+        )
 
     async def retrieve(
         self,
@@ -639,19 +830,13 @@ class MemoryRetriever:
         top_k: int | None = None,
         speaker: str | None = None,
         mode: RetrievalMode | None = None,
+        config: RetrievalConfig | None = None,
     ) -> list[MemoryFact]:
-        """Embed the query, search for similar facts, and optionally re-rank.
+        """Embed the query, search for similar facts, and optionally re-rank."""
+        if config is not None:
+            res = await self.retrieve_with_config(query=query, user_id=user_id, config=config)
+            return res.memories
 
-        Args:
-            query: The natural-language query to search for.
-            user_id: Scope the search to this user's memories.
-            top_k: Override the instance default for number of results.
-            speaker: Optional speaker filter.
-            mode: Retrieval mode override ('flat' or 'speaker').
-
-        Returns:
-            A list of MemoryFact instances ordered by relevance.
-        """
         effective_mode = mode or self._mode
         if effective_mode == "speaker" or speaker is not None:
             if speaker is None:
