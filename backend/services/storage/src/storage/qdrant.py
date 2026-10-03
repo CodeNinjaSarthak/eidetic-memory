@@ -103,6 +103,27 @@ class QdrantMemoryStore(AbstractMemoryStore):
                 field_schema="keyword",
             )
             logger.info("Created Qdrant collection '%s'", self._collection_name)
+        else:
+            info = await self._client.get_collection(self._collection_name)
+            existing_dim = None
+            params = getattr(info.config, "params", None)
+            vec_params = getattr(params, "vectors", None)
+            if vec_params is not None:
+                size_val = getattr(vec_params, "size", None)
+                if isinstance(size_val, int):
+                    existing_dim = size_val
+                elif isinstance(vec_params, dict):
+                    default_vec = vec_params.get("") or (next(iter(vec_params.values())) if vec_params else None)
+                    if default_vec is not None:
+                        size_val = getattr(default_vec, "size", None)
+                        if isinstance(size_val, int):
+                            existing_dim = size_val
+            if existing_dim is not None and existing_dim != self._embedding_dimension:
+                raise ValueError(
+                    f"Qdrant collection '{self._collection_name}' has vector dimension {existing_dim}, "
+                    f"but the configured embedding dimension is {self._embedding_dimension}. "
+                    f"The collection must be recreated/re-ingested for the new embedding model rather than mixing vector spaces."
+                )
         QdrantMemoryStore._initialized = True
 
     async def upsert(self, fact: MemoryFact) -> None:

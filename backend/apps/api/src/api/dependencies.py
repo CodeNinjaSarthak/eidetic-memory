@@ -6,9 +6,7 @@ from typing import Annotated
 from fastapi import Depends
 
 from config.settings import Settings
-from llm.embeddings.azure import AzureEmbeddingService
-from llm.embeddings.base import AbstractEmbeddingService
-from llm.embeddings.openai import OpenAIEmbeddingService
+from llm.embeddings import AbstractEmbeddingService, get_embedding_service
 from llm.generation.azure import AzureService
 from llm.generation.base import AbstractLLMService
 from llm.generation.claude import ClaudeService
@@ -28,23 +26,8 @@ def get_settings() -> Settings:
 
 
 def _build_embedding_service(settings: Settings) -> AbstractEmbeddingService:
-    """Create the embedding service for the configured provider.
-
-    Always uses text-embedding-3-small at 1536D — hardcoded to match the
-    eidetic_memories collection. Never passes a dimensions= override.
-    """
-    match settings.embedding_provider:
-        case "azure":
-            return AzureEmbeddingService(
-                api_key=settings.azure_openai_api_key.get_secret_value(),
-                endpoint=settings.azure_openai_endpoint,
-                deployment="text-embedding-3-small",
-            )
-        case "openai":
-            return OpenAIEmbeddingService(
-                api_key=settings.openai_api_key.get_secret_value(),
-                model="text-embedding-3-small",
-            )
+    """Create the embedding service for the configured provider."""
+    return get_embedding_service(settings)
 
 
 def _build_llm_service(settings: Settings) -> AbstractLLMService:

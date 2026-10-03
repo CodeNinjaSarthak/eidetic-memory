@@ -28,6 +28,15 @@ from qdrant_client import QdrantClient
 from qdrant_client.models import FieldCondition, Filter, MatchValue
 from tqdm import tqdm
 
+import asyncio
+
+_repo_root = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(_repo_root / "backend" / "packages" / "config" / "src"))
+sys.path.insert(0, str(_repo_root / "backend" / "services" / "llm" / "src"))
+
+from config.settings import Settings  # noqa: E402
+from llm.embeddings import AbstractEmbeddingService, get_embedding_service  # noqa: E402
+
 # ── Constants ────────────────────────────────────────────────
 COLLECTION_NAME = "locomo_eval"
 RANDOM_SEED = 42
@@ -41,21 +50,20 @@ CATEGORIES = {
 }
 
 # ── Configuration ────────────────────────────────────────────
-env_path = Path(__file__).resolve().parent.parent / ".env.development"
+env_path = _repo_root / ".env.development"
 load_dotenv(env_path)
-
-REQUIRED_VARS = [
-    "AZURE_OPENAI_API_KEY",
-    "AZURE_OPENAI_ENDPOINT",
-    "AZURE_OPENAI_EMBEDDING_DEPLOYMENT",
-    "QDRANT_URL",
-    "QDRANT_API_KEY",
-]
 
 
 def check_env() -> None:
     """Verify all required environment variables are set."""
-    missing = [v for v in REQUIRED_VARS if not os.environ.get(v)]
+    settings = Settings()
+    required = ["QDRANT_URL"]
+    if settings.embedding_provider == "azure":
+        required.extend(["AZURE_OPENAI_API_KEY", "AZURE_OPENAI_ENDPOINT"])
+    elif settings.embedding_provider == "openai":
+        required.append("OPENAI_API_KEY")
+
+    missing = [v for v in required if not os.environ.get(v)]
     if missing:
         print(f"ERROR: Missing environment variables: {', '.join(missing)}")
         print("Set them in .env.development and re-run.")
@@ -63,15 +71,11 @@ def check_env() -> None:
 
 
 # ── Helpers ──────────────────────────────────────────────────
-def embed_text_with_retry(client: AzureOpenAI, text: str) -> list[float] | None:
+def embed_text_with_retry(embedding_service: AbstractEmbeddingService, text: str) -> list[float] | None:
     """Embed a single text with 3-attempt exponential backoff."""
     for attempt in range(3):
         try:
-            response = client.embeddings.create(
-                model=os.environ["AZURE_OPENAI_EMBEDDING_DEPLOYMENT"],
-                input=[text],
-            )
-            return response.data[0].embedding
+            return asyncio.run(embedding_service.embed(text))
         except Exception as e:
             if attempt == 2:
                 tqdm.write(f"  ERROR embedding after 3 attempts: {e}")
@@ -127,6 +131,8 @@ def main() -> None:
     output_path = Path(args.output)
 
     check_env()
+    settings = Settings()
+    embedding_service = get_embedding_service(settings)
 
     # Load dataset
     data_path = Path(__file__).resolve().parent / "data" / "locomo10.json"
@@ -148,16 +154,7 @@ def main() -> None:
     # Connect to Qdrant
     qdrant = QdrantClient(
         url=os.environ["QDRANT_URL"],
-        api_key=os.environ["QDRANT_API_KEY"],
-    )
-
-    # Azure OpenAI client
-    openai_client = AzureOpenAI(
-        api_key=os.environ["AZURE_OPENAI_API_KEY"],
-        azure_endpoint=os.environ["AZURE_OPENAI_ENDPOINT"],
-        api_version="2024-02-01",
-        timeout=30.0,
-        max_retries=0,
+        api_key=os.environ.get("QDRANT_API_KEY"),
     )
 
     # Evaluate
@@ -166,7 +163,7 @@ def main() -> None:
 
     for entry in tqdm(sampled, desc="Evaluating", unit="question"):
         # Embed question
-        vector = embed_text_with_retry(openai_client, entry["question"])
+        vector = embed_text_with_retry(embedding_service, entry["question"])
         if vector is None:
             skipped += 1
             continue

@@ -268,8 +268,23 @@ def instrument_llm_calls(
 # ── Helpers ───────────────────────────────────────────────────
 
 def check_env() -> None:
-    """Verify all required environment variables are set."""
-    missing = [v for v in REQUIRED_VARS if not os.environ.get(v)]
+    """Verify required environment variables based on configuration."""
+    sys.path.insert(0, str(_repo_root / "backend" / "packages" / "config" / "src"))
+    from config.settings import Settings
+
+    settings = Settings()
+    required = ["QDRANT_URL"]
+    if settings.llm_provider == "azure":
+        required.extend(["AZURE_OPENAI_API_KEY", "AZURE_OPENAI_ENDPOINT", "AZURE_OPENAI_DEPLOYMENT"])
+    elif settings.llm_provider == "openai":
+        required.append("OPENAI_API_KEY")
+
+    if settings.embedding_provider == "azure":
+        required.extend(["AZURE_OPENAI_API_KEY", "AZURE_OPENAI_ENDPOINT", "AZURE_OPENAI_EMBEDDING_DEPLOYMENT"])
+    elif settings.embedding_provider == "openai":
+        required.append("OPENAI_API_KEY")
+
+    missing = [v for v in required if not os.environ.get(v)]
     if missing:
         print(f"ERROR: Missing environment variables: {', '.join(missing)}")
         print("Set them in .env.development and re-run.")
@@ -277,52 +292,44 @@ def check_env() -> None:
 
 
 def _check_deployment() -> str:
-    """Print and validate the resolved Azure deployment name.
+    """Print and validate the resolved deployment name."""
+    sys.path.insert(0, str(_repo_root / "backend" / "packages" / "config" / "src"))
+    from config.settings import Settings
 
-    Asserts it is not an o-series model (which rejects temperature=0 and max_tokens).
-    Returns the deployment name.
-    """
-    deployment = os.environ["AZURE_OPENAI_DEPLOYMENT"]
-    print(f"Resolved AZURE_OPENAI_DEPLOYMENT: {deployment!r}")
-    o_series_prefixes = ("o1", "o3", "o4", "o-")
-    if any(deployment.lower().startswith(p) for p in o_series_prefixes):
-        raise SystemExit(
-            f"ERROR: AZURE_OPENAI_DEPLOYMENT={deployment!r} appears to be an o-series model. "
-            "temperature=0 and max_tokens are unsupported for o-series. "
-            "Set AZURE_OPENAI_DEPLOYMENT to gpt-4.1 or gpt-4o instead."
-        )
-    return deployment
+    settings = Settings()
+    if settings.llm_provider == "azure":
+        deployment = os.environ["AZURE_OPENAI_DEPLOYMENT"]
+        print(f"Resolved AZURE_OPENAI_DEPLOYMENT: {deployment!r}")
+        o_series_prefixes = ("o1", "o3", "o4", "o-")
+        if any(deployment.lower().startswith(p) for p in o_series_prefixes):
+            raise SystemExit(
+                f"ERROR: AZURE_OPENAI_DEPLOYMENT={deployment!r} appears to be an o-series model. "
+                "temperature=0 and max_tokens are unsupported for o-series. "
+                "Set AZURE_OPENAI_DEPLOYMENT to gpt-4.1 or gpt-4o instead."
+            )
+        return deployment
+    return settings.ollama_model
 
 
 def build_mem0_config(
     collection_name: str = _DEFAULT_COLLECTION,
     history_db_path: str | None = None,
 ) -> dict:
-    """Build Mem0 config for Azure OpenAI LLM + embedder + Qdrant vector store.
+    """Build Mem0 config for LLM + embedder + Qdrant vector store based on Settings."""
+    sys.path.insert(0, str(_repo_root / "backend" / "packages" / "config" / "src"))
+    from config.settings import Settings
 
-    Schema from https://docs.mem0.ai/components/llms/models/azure_openai and
-    https://docs.mem0.ai/components/embedders/models/azure_openai — Azure kwargs
-    are nested under 'azure_kwargs' inside each provider config.
+    settings = Settings()
 
-    Chat API version hardcoded to 2024-10-21 (matches eval_qa_accuracy.py).
-    AZURE_OPENAI_API_VERSION is NOT used — not set in .env.development.
-    """
-    chat_deployment = os.environ["AZURE_OPENAI_DEPLOYMENT"]
-    embedding_deployment = os.environ["AZURE_OPENAI_EMBEDDING_DEPLOYMENT"]
-    azure_endpoint = os.environ["AZURE_OPENAI_ENDPOINT"]
-    api_key = os.environ["AZURE_OPENAI_API_KEY"]
-    embedding_api_version = os.environ["AZURE_EMBEDDING_API_VERSION"]
-
-    # mem0's sync qdrant client requires the port (6333 for Qdrant Cloud).
-    # Without it, the client hits port 443 which returns 404.
-    # The backend's async QdrantClient handles the URL differently, so .env.development
-    # omits the port for backend compatibility. We add it here for mem0's sync client.
     qdrant_url = os.environ["QDRANT_URL"]
     if not re.search(r":\d+$", qdrant_url.split("://", 1)[-1]):
         qdrant_url = f"{qdrant_url}:6333"
 
-    config: dict = {
-        "llm": {
+    if settings.llm_provider == "azure":
+        chat_deployment = os.environ["AZURE_OPENAI_DEPLOYMENT"]
+        azure_endpoint = os.environ["AZURE_OPENAI_ENDPOINT"]
+        api_key = os.environ["AZURE_OPENAI_API_KEY"]
+        llm_cfg = {
             "provider": "azure_openai",
             "config": {
                 "model": chat_deployment,
@@ -335,8 +342,23 @@ def build_mem0_config(
                     "api_key": api_key,
                 },
             },
-        },
-        "embedder": {
+        }
+    else:
+        llm_cfg = {
+            "provider": "ollama",
+            "config": {
+                "model": settings.ollama_model,
+                "ollama_base_url": settings.ollama_base_url,
+                "temperature": 0,
+            },
+        }
+
+    if settings.embedding_provider == "azure":
+        embedding_deployment = os.environ["AZURE_OPENAI_EMBEDDING_DEPLOYMENT"]
+        azure_endpoint = os.environ["AZURE_OPENAI_ENDPOINT"]
+        api_key = os.environ["AZURE_OPENAI_API_KEY"]
+        embedding_api_version = os.environ.get("AZURE_EMBEDDING_API_VERSION", "2024-02-01")
+        embedder_cfg = {
             "provider": "azure_openai",
             "config": {
                 "model": embedding_deployment,
@@ -348,14 +370,38 @@ def build_mem0_config(
                     "api_key": api_key,
                 },
             },
-        },
+        }
+        dim = 1536
+    elif settings.embedding_provider == "local":
+        embedder_cfg = {
+            "provider": "huggingface",
+            "config": {
+                "model": settings.local_embedding_model,
+                "embedding_dims": settings.embedding_dimension,
+            },
+        }
+        dim = settings.embedding_dimension
+    else:
+        embedder_cfg = {
+            "provider": "openai",
+            "config": {
+                "model": settings.embedding_model,
+                "embedding_dims": settings.embedding_dimension,
+                "api_key": settings.openai_api_key.get_secret_value() if settings.openai_api_key else "",
+            },
+        }
+        dim = settings.embedding_dimension
+
+    config: dict = {
+        "llm": llm_cfg,
+        "embedder": embedder_cfg,
         "vector_store": {
             "provider": "qdrant",
             "config": {
                 "collection_name": collection_name,
                 "url": qdrant_url,
-                "api_key": os.environ["QDRANT_API_KEY"],
-                "embedding_model_dims": 1536,
+                "api_key": os.environ.get("QDRANT_API_KEY"),
+                "embedding_model_dims": dim,
             },
         },
     }

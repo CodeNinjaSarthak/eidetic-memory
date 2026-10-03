@@ -461,3 +461,126 @@ def test_evaluation_metrics_k_100_horizon():
     assert eval_res.recall_at_100 == 1.0
     assert eval_res.final_retrieved_memory_ids == [f"m_{i}" for i in range(1, 11)]
 
+
+# 21. CLI argument parsing and config mapping
+def test_cli_arg_parser_and_config_mapping():
+    from eval.run_experiment import parse_args_to_config
+
+    args = [
+        "--run-name", "test_experiment",
+        "--mode", "adaptive",
+        "--semantic-k", "20",
+        "--bm25-k", "15",
+        "--candidate-k", "30",
+        "--evaluation-k", "50",
+        "--top-k", "10",
+        "--reranker", "on",
+    ]
+    cfg, raw_args = parse_args_to_config(args)
+
+    assert cfg.run_name == "test_experiment"
+    assert cfg.retrieval_mode == "adaptive"
+    assert cfg.semantic_k == 20
+    assert cfg.bm25_k == 15
+    assert cfg.candidate_k == 30
+    assert cfg.evaluation_k == 50
+    assert cfg.top_k == 10
+    assert cfg.use_reranker is True
+
+
+# 22. CLI main_async execution with mocked retriever
+@pytest.mark.asyncio
+async def test_cli_main_async_execution(tmp_path):
+    from unittest.mock import patch
+    from eval.run_experiment import main_async
+
+    mock_retriever = AsyncMock()
+    mock_retriever.retrieve_with_config.return_value = RetrievalResult(
+        memories=[_make_fact("m1", ["D1:1"])],
+        retrieval_mode="flat",
+        candidate_count=1,
+        top_k=10,
+    )
+
+    args = [
+        "--run-name", "smoke_test_run",
+        "--mode", "flat",
+        "--top-k", "10",
+        "--limit", "1",
+        "--output-dir", str(tmp_path),
+    ]
+
+    with patch("eval.run_experiment.create_retriever_from_settings", return_value=mock_retriever):
+        code = await main_async(args)
+
+    assert code == 0
+    assert (tmp_path / "smoke_test_run.jsonl").exists()
+    assert (tmp_path / "smoke_test_run_summary.json").exists()
+
+
+# 23. Direct LoCoMo ingestion payload contract
+def test_direct_locomo_ingestion_payload_contract():
+    import sys
+    from pathlib import Path
+    eval_dir = str(Path(__file__).resolve().parent.parent)
+    if eval_dir not in sys.path:
+        sys.path.insert(0, eval_dir)
+    from ingest_locomo import extract_turns
+
+    sample_id = "conv-26"
+    conv_data = {
+        "speaker_a": "Caroline",
+        "speaker_b": "Melanie",
+        "session_1": [
+            {
+                "dia_id": "D1:3",
+                "speaker": "Caroline",
+                "text": "Hello Melanie, I went to Paris yesterday.",
+            }
+        ],
+        "session_1_date_time": "10:37 am on 27 June, 2023",
+    }
+    turns = extract_turns(conv_data)
+    assert len(turns) == 1
+    turn = turns[0]
+
+    user_id = f"locomo_eval_{sample_id.replace('-', '_')}"
+
+    # Build payload using same logic as ingest_locomo.py
+    source_timestamp = "2023-06-27T10:37:00+00:00"
+    payload = {
+        "id": "test-uuid",
+        "user_id": user_id,
+        "session_id": turn["session_id"],
+        "content": turn["text"],
+        "source_message_ids": [turn["dia_id"]],
+        "metadata": {
+            "speaker": turn["speaker"],
+            "source_session_id": turn["session_id"],
+            "source_timestamp": source_timestamp,
+            "speaker_a": turn["speaker_a"],
+            "speaker_b": turn["speaker_b"],
+        },
+        "sample_id": sample_id,
+        "conversation_idx": 0,
+        **turn,
+    }
+
+    # Verify key MemoryFact payload fields
+    assert payload["user_id"] == "locomo_eval_conv_26"
+    assert payload["session_id"] == "session_1"
+    assert payload["content"] == "Hello Melanie, I went to Paris yesterday."
+    assert payload["text"] == payload["content"]
+    assert payload["source_message_ids"] == ["D1:3"]
+    assert payload["metadata"]["speaker"] == "Caroline"
+
+    # Verify reconstruction into a valid MemoryFact instance (as used by storage / retrieval layer)
+    fact = MemoryFact(**payload)
+    assert fact.user_id == "locomo_eval_conv_26"
+    assert fact.user_id != ""
+    assert fact.source_message_ids == ["D1:3"]
+    assert fact.content == "Hello Melanie, I went to Paris yesterday."
+    assert fact.metadata["speaker"] == "Caroline"
+
+
+

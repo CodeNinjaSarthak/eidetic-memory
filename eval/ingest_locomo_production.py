@@ -43,7 +43,7 @@ sys.path.insert(0, str(_repo_root / "backend" / "services" / "memory" / "src"))
 from qdrant_client.http.exceptions import ResponseHandlingException  # noqa: E402
 
 from config.settings import Settings  # noqa: E402
-from llm.embeddings.azure import AzureEmbeddingService  # noqa: E402
+from llm.embeddings import get_embedding_service  # noqa: E402
 from llm.generation.azure import AzureService  # noqa: E402
 from llm.generation.base import LLMError  # noqa: E402
 from llm.generation.claude import ClaudeService  # noqa: E402
@@ -125,15 +125,25 @@ def replace_user_with_speaker(content: str, speaker_name: str) -> str:
 
 
 def check_env() -> None:
-    """Verify all required environment variables are set."""
-    missing = [v for v in REQUIRED_VARS if not os.environ.get(v)]
+    """Verify required environment variables based on configuration."""
+    settings = Settings()
+    required = ["QDRANT_URL"]
+    if settings.llm_provider == "gemini":
+        required.append("GOOGLE_API_KEY")
+    elif settings.llm_provider == "azure":
+        required.extend(["AZURE_OPENAI_API_KEY", "AZURE_OPENAI_ENDPOINT", "AZURE_OPENAI_DEPLOYMENT"])
+    elif settings.llm_provider == "openai":
+        required.append("OPENAI_API_KEY")
+
+    if settings.embedding_provider == "azure":
+        required.extend(["AZURE_OPENAI_API_KEY", "AZURE_OPENAI_ENDPOINT"])
+    elif settings.embedding_provider == "openai":
+        required.append("OPENAI_API_KEY")
+
+    missing = [v for v in required if not os.environ.get(v)]
     if missing:
         print(f"ERROR: Missing environment variables: {', '.join(missing)}")
         print("Set them in .env.development and re-run.")
-        sys.exit(1)
-
-    if not os.environ.get("AZURE_OPENAI_DEPLOYMENT") and os.environ.get("LLM_PROVIDER") == "azure":
-        print("ERROR: AZURE_OPENAI_DEPLOYMENT required when LLM_PROVIDER=azure")
         sys.exit(1)
 
 
@@ -279,11 +289,7 @@ async def main() -> None:
             await cleanup(store, [eval_user_id, speaker_a_user_id, speaker_b_user_id])
         return
 
-    embedding_service = AzureEmbeddingService(
-        api_key=settings.azure_openai_api_key.get_secret_value(),
-        endpoint=settings.azure_openai_endpoint,
-        deployment="text-embedding-3-small",
-    )
+    embedding_service = get_embedding_service(settings)
     llm_service = _build_llm_service(settings)
     manager = MemoryManager(
         store=store,

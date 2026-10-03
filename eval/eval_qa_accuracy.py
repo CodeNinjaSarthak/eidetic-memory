@@ -40,7 +40,7 @@ sys.path.insert(0, str(_repo_root / "backend" / "services" / "retrieval" / "src"
 sys.path.insert(0, str(_repo_root / "backend" / "services" / "memory" / "src"))
 
 from config.settings import Settings  # noqa: E402
-from llm.embeddings.azure import AzureEmbeddingService  # noqa: E402
+from llm.embeddings import get_embedding_service  # noqa: E402
 from retrieval.context import ContextBuilder  # noqa: E402
 from retrieval.retriever import MemoryRetriever  # noqa: E402
 from storage.qdrant import QdrantMemoryStore  # noqa: E402
@@ -389,11 +389,7 @@ async def main() -> None:
     settings = Settings()
     store = QdrantMemoryStore.from_settings(settings)
 
-    embedding_service = AzureEmbeddingService(
-        api_key=settings.azure_openai_api_key.get_secret_value(),
-        endpoint=settings.azure_openai_endpoint,
-        deployment="text-embedding-3-small",
-    )
+    embedding_service = get_embedding_service(settings)
     retriever = MemoryRetriever(
         store=store,
         embedding_service=embedding_service,

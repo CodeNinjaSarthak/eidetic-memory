@@ -54,8 +54,9 @@ class Settings(BaseSettings):
     qdrant_collection_name: str = "eidetic_memories"
 
     # Embedding model
-    embedding_provider: Literal["azure", "openai"] = "azure"
+    embedding_provider: Literal["azure", "openai", "local"] = "azure"
     embedding_model: str = "text-embedding-3-small"
+    local_embedding_model: str = "BAAI/bge-base-en-v1.5"
     embedding_dimension: int = Field(default=1536, gt=0)
 
     # Memory pipeline
@@ -139,5 +140,9 @@ class Settings(BaseSettings):
                 raise ValueError(
                     "openai_api_key is required when embedding_provider is 'openai'"
                 )
+
+        if self.embedding_provider == "local":
+            if self.embedding_dimension == 1536 and self.local_embedding_model == "BAAI/bge-base-en-v1.5":
+                self.embedding_dimension = 768
 
         return self

@@ -17,6 +17,7 @@ import os
 import re
 import sys
 import time
+from datetime import UTC, datetime
 from pathlib import Path
 from uuid import NAMESPACE_DNS, uuid5
 
@@ -26,27 +27,35 @@ from qdrant_client import QdrantClient
 from qdrant_client.models import Distance, PayloadSchemaType, PointStruct, VectorParams
 from tqdm import tqdm
 
+import asyncio
+
+# ── sys.path setup for backend imports ───────────────────────
+_repo_root = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(_repo_root / "backend" / "packages" / "config" / "src"))
+sys.path.insert(0, str(_repo_root / "backend" / "services" / "llm" / "src"))
+
+from config.settings import Settings  # noqa: E402
+from llm.embeddings import AbstractEmbeddingService, get_embedding_service  # noqa: E402
+
 # ── Constants ────────────────────────────────────────────────
 COLLECTION_NAME = "locomo_eval"
-EMBEDDING_DIMENSION = 1536
 BATCH_SIZE = 50
 
 # ── Configuration ────────────────────────────────────────────
-env_path = Path(__file__).resolve().parent.parent / ".env.development"
+env_path = _repo_root / ".env.development"
 load_dotenv(env_path)
-
-REQUIRED_VARS = [
-    "AZURE_OPENAI_API_KEY",
-    "AZURE_OPENAI_ENDPOINT",
-    "AZURE_OPENAI_EMBEDDING_DEPLOYMENT",
-    "QDRANT_URL",
-    "QDRANT_API_KEY",
-]
 
 
 def check_env() -> None:
     """Verify all required environment variables are set."""
-    missing = [v for v in REQUIRED_VARS if not os.environ.get(v)]
+    settings = Settings()
+    required = ["QDRANT_URL"]
+    if settings.embedding_provider == "azure":
+        required.extend(["AZURE_OPENAI_API_KEY", "AZURE_OPENAI_ENDPOINT"])
+    elif settings.embedding_provider == "openai":
+        required.append("OPENAI_API_KEY")
+
+    missing = [v for v in required if not os.environ.get(v)]
     if missing:
         print(f"ERROR: Missing environment variables: {', '.join(missing)}")
         print("Set them in .env.development and re-run.")
@@ -95,18 +104,17 @@ def make_point_id(sample_id: str, dia_id: str) -> str:
     return str(uuid5(NAMESPACE_DNS, f"{sample_id}:{dia_id}"))
 
 
-def embed_texts(client: AzureOpenAI, texts: list[str]) -> list[list[float]]:
-    """Embed a batch of texts using Azure OpenAI."""
-    response = client.embeddings.create(
-        model=os.environ["AZURE_OPENAI_EMBEDDING_DEPLOYMENT"],
-        input=texts,
-    )
-    return [item.embedding for item in response.data]
+def embed_texts(embedding_service: AbstractEmbeddingService, texts: list[str]) -> list[list[float]]:
+    """Embed a batch of texts using the configured embedding service."""
+    return asyncio.run(embedding_service.embed_batch(texts))
 
 
 # ── Main ─────────────────────────────────────────────────────
 def main() -> None:
     check_env()
+    settings = Settings()
+    embedding_service = get_embedding_service(settings)
+    embedding_dimension = settings.embedding_dimension
 
     # Load dataset
     data_path = Path(__file__).resolve().parent / "data" / "locomo10.json"
@@ -117,7 +125,7 @@ def main() -> None:
     # Connect to Qdrant
     qdrant = QdrantClient(
         url=os.environ["QDRANT_URL"],
-        api_key=os.environ["QDRANT_API_KEY"],
+        api_key=os.environ.get("QDRANT_API_KEY"),
     )
 
     # Create collection if not exists
@@ -126,35 +134,52 @@ def main() -> None:
         qdrant.create_collection(
             collection_name=COLLECTION_NAME,
             vectors_config=VectorParams(
-                size=EMBEDDING_DIMENSION,
+                size=embedding_dimension,
                 distance=Distance.COSINE,
             ),
         )
         # Create payload indexes for efficient filtering
-        for field in ("sample_id", "dia_id", "session_id"):
+        for field in ("user_id", "speaker", "session_id", "sample_id", "dia_id", "metadata.speaker"):
             qdrant.create_payload_index(
                 collection_name=COLLECTION_NAME,
                 field_name=field,
                 field_schema=PayloadSchemaType.KEYWORD,
             )
-        print(f"Created collection '{COLLECTION_NAME}' with payload indexes")
+        qdrant.create_payload_index(
+            collection_name=COLLECTION_NAME,
+            field_name="content",
+            field_schema=PayloadSchemaType.TEXT,
+        )
+        print(f"Created collection '{COLLECTION_NAME}' with dimension {embedding_dimension}")
     else:
-        print(f"Collection '{COLLECTION_NAME}' already exists")
-
-    # Azure OpenAI client
-    openai_client = AzureOpenAI(
-        api_key=os.environ["AZURE_OPENAI_API_KEY"],
-        azure_endpoint=os.environ["AZURE_OPENAI_ENDPOINT"],
-        api_version="2024-02-01",
-        timeout=30.0,
-        max_retries=0,
-    )
+        info = qdrant.get_collection(COLLECTION_NAME)
+        existing_dim = getattr(info.config.params.vectors, "size", None)
+        if existing_dim is not None and existing_dim != embedding_dimension:
+            raise ValueError(
+                f"Qdrant collection '{COLLECTION_NAME}' has vector dimension {existing_dim}, "
+                f"but configured embedding dimension is {embedding_dimension}. "
+                f"The collection must be recreated/re-ingested for the new embedding model rather than mixing vector spaces."
+            )
+        # Ensure indexes exist even on existing collection
+        for field in ("user_id", "speaker", "session_id", "sample_id", "dia_id", "metadata.speaker"):
+            qdrant.create_payload_index(
+                collection_name=COLLECTION_NAME,
+                field_name=field,
+                field_schema=PayloadSchemaType.KEYWORD,
+            )
+        qdrant.create_payload_index(
+            collection_name=COLLECTION_NAME,
+            field_name="content",
+            field_schema=PayloadSchemaType.TEXT,
+        )
+        print(f"Collection '{COLLECTION_NAME}' already exists (dimension={existing_dim})")
 
     total_ingested = 0
     total_skipped = 0
 
     for conv_idx, conversation_data in enumerate(dataset):
         sample_id = conversation_data["sample_id"]
+        user_id = f"locomo_eval_{sample_id.replace('-', '_')}"
         turns = extract_turns(conversation_data["conversation"])
 
         # Compute point IDs for all turns
@@ -199,7 +224,7 @@ def main() -> None:
             vectors: list[list[float]] | None = None
             for attempt in range(3):
                 try:
-                    vectors = embed_texts(openai_client, batch_texts)
+                    vectors = embed_texts(embedding_service, batch_texts)
                     break
                 except Exception as e:
                     if attempt == 2:
@@ -213,18 +238,35 @@ def main() -> None:
             if vectors is None:
                 continue
 
-            points = [
-                PointStruct(
-                    id=pid,
-                    vector=vec,
-                    payload={
-                        "sample_id": sample_id,
-                        "conversation_idx": conv_idx,
-                        **turn,
+            points = []
+            for pid, vec, turn in zip(batch_ids, vectors, batch_turns, strict=False):
+                source_timestamp: str | None = None
+                session_datetime = turn.get("session_datetime", "")
+                if session_datetime:
+                    try:
+                        dt = datetime.strptime(session_datetime, "%I:%M %p on %d %B, %Y").replace(tzinfo=UTC)
+                        source_timestamp = dt.isoformat()
+                    except ValueError:
+                        source_timestamp = session_datetime
+
+                payload = {
+                    "id": pid,
+                    "user_id": user_id,
+                    "session_id": turn["session_id"],
+                    "content": turn["text"],
+                    "source_message_ids": [turn["dia_id"]],
+                    "metadata": {
+                        "speaker": turn["speaker"],
+                        "source_session_id": turn["session_id"],
+                        "source_timestamp": source_timestamp,
+                        "speaker_a": turn["speaker_a"],
+                        "speaker_b": turn["speaker_b"],
                     },
-                )
-                for pid, vec, turn in zip(batch_ids, vectors, batch_turns, strict=False)
-            ]
+                    "sample_id": sample_id,
+                    "conversation_idx": conv_idx,
+                    **turn,
+                }
+                points.append(PointStruct(id=pid, vector=vec, payload=payload))
 
             try:
                 qdrant.upsert(collection_name=COLLECTION_NAME, points=points)

@@ -41,63 +41,26 @@ _repo_root = Path(__file__).resolve().parent.parent
 env_path = _repo_root / ".env.development"
 load_dotenv(env_path)
 
-REQUIRED_VARS = [
-    "AZURE_OPENAI_API_KEY",
-    "AZURE_OPENAI_ENDPOINT",
-    "AZURE_OPENAI_EMBEDDING_DEPLOYMENT",
-    "AZURE_OPENAI_DEPLOYMENT",
-    "EVAL_LLM_JUDGE_MODEL",
-    "QDRANT_URL",
-    "QDRANT_API_KEY",
-]
+# ── sys.path setup for backend imports ───────────────────────
+sys.path.insert(0, str(_repo_root / "backend" / "packages" / "config" / "src"))
+sys.path.insert(0, str(_repo_root / "backend" / "services" / "llm" / "src"))
 
-COLLECTION_NAME = "locomo_eval"
-TOP_K = 20
-
-CATEGORIES = {
-    1: "Single-hop",
-    2: "Temporal",
-    3: "Multi-hop",
-    4: "Open-domain",
-}
-
-ANSWER_SYSTEM_PROMPT = """You are an intelligent memory assistant
-tasked with retrieving accurate information from conversation memories.
-
-Instructions:
-1. Carefully analyze all provided memories
-2. Pay special attention to any timestamps or dates in the memories
-3. If the question asks about a specific event or fact, look for
-   direct evidence in the memories
-4. If memories contain contradictory information, prioritize the
-   most recent memory
-5. If there is a question about time references (like "last year",
-   "two months ago", etc.), calculate the actual date based on
-   the memory timestamp
-6. Always convert relative time references to specific dates,
-   months, or years based on the memory content
-7. The answer should be less than 5-6 words
-
-Answer the question using ONLY the provided memories.
-If the memories do not contain enough information, say "I don't know"."""
-
-JUDGE_PROMPT = """Your task is to label an answer as CORRECT or WRONG.
-
-Question: {question}
-Gold answer: {gold_answer}
-Generated answer: {generated_answer}
-
-Be generous: if the generated answer refers to the same fact or time \
-period as the gold answer, label it CORRECT even if phrased differently.
-For dates: "May 2023" and "May 7, 2023" are both CORRECT if gold is \
-"7 May 2023".
-
-Return JSON: {{"label": "CORRECT"}} or {{"label": "WRONG"}}"""
+from config.settings import Settings  # noqa: E402
+from llm.embeddings import AbstractEmbeddingService, get_embedding_service  # noqa: E402
 
 
 def check_env() -> None:
-    """Verify all required environment variables are set."""
-    missing = [v for v in REQUIRED_VARS if not os.environ.get(v)]
+    """Verify required environment variables based on configuration."""
+    settings = Settings()
+    required = ["QDRANT_URL"]
+    if settings.llm_provider == "azure":
+        required.extend(["AZURE_OPENAI_API_KEY", "AZURE_OPENAI_ENDPOINT", "AZURE_OPENAI_DEPLOYMENT"])
+    if settings.embedding_provider == "azure":
+        required.extend(["AZURE_OPENAI_API_KEY", "AZURE_OPENAI_ENDPOINT"])
+    elif settings.embedding_provider == "openai":
+        required.append("OPENAI_API_KEY")
+
+    missing = [v for v in required if not os.environ.get(v)]
     if missing:
         print(f"ERROR: Missing environment variables: {', '.join(missing)}")
         print("Set them in .env.development and re-run.")
@@ -127,17 +90,13 @@ def collect_qa_entries(conversation_data: dict) -> list[dict]:
     return entries
 
 
-def embed_question(client: AzureOpenAI, text: str) -> list[float] | None:
+def embed_question(embedding_service: AbstractEmbeddingService, text: str) -> list[float] | None:
     """Embed a single question with 3-attempt exponential backoff."""
     import time
 
     for attempt in range(3):
         try:
-            response = client.embeddings.create(
-                model=os.environ["AZURE_OPENAI_EMBEDDING_DEPLOYMENT"],
-                input=[text],
-            )
-            return response.data[0].embedding
+            return asyncio.run(embedding_service.embed(text))
         except Exception as e:
             if attempt == 2:
                 tqdm.write(f"  ERROR embedding after 3 attempts: {e}")
@@ -150,7 +109,7 @@ def embed_question(client: AzureOpenAI, text: str) -> list[float] | None:
 
 def retrieve_raw_turns(
     qdrant: QdrantClient,
-    openai_client: AzureOpenAI,
+    embedding_service: AbstractEmbeddingService,
     question: str,
     conv_id: str,
 ) -> list[str]:
@@ -158,7 +117,7 @@ def retrieve_raw_turns(
 
     Returns up to TOP_K conversation turn texts.
     """
-    vector = embed_question(openai_client, question)
+    vector = embed_question(embedding_service, question)
     if vector is None:
         return []
 
@@ -260,27 +219,28 @@ async def main() -> None:
 
     check_env()
 
+    settings = Settings()
+    embedding_service = get_embedding_service(settings)
+
     # Wire clients
     qdrant = QdrantClient(
         url=os.environ["QDRANT_URL"],
-        api_key=os.environ["QDRANT_API_KEY"],
+        api_key=os.environ.get("QDRANT_API_KEY"),
     )
-    openai_sync = AzureOpenAI(
-        api_key=os.environ["AZURE_OPENAI_API_KEY"],
-        azure_endpoint=os.environ["AZURE_OPENAI_ENDPOINT"],
-        api_version="2024-02-01",
-        timeout=30.0,
-        max_retries=0,
-    )
-    azure_async = AsyncAzureOpenAI(
-        api_key=os.environ["AZURE_OPENAI_API_KEY"],
-        azure_endpoint=os.environ["AZURE_OPENAI_ENDPOINT"],
-        api_version="2024-02-01",
-        timeout=30.0,
-        max_retries=0,
-    )
-    judge_model = os.environ["EVAL_LLM_JUDGE_MODEL"]
-    answer_model = os.environ["AZURE_OPENAI_DEPLOYMENT"]
+    if settings.llm_provider == "azure":
+        azure_async = AsyncAzureOpenAI(
+            api_key=os.environ["AZURE_OPENAI_API_KEY"],
+            azure_endpoint=os.environ["AZURE_OPENAI_ENDPOINT"],
+            api_version="2024-02-01",
+            timeout=30.0,
+            max_retries=0,
+        )
+        judge_model = os.environ.get("EVAL_LLM_JUDGE_MODEL", "gemini-2.0-flash")
+        answer_model = os.environ.get("AZURE_OPENAI_DEPLOYMENT", "gpt-4.1")
+    else:
+        azure_async = None
+        judge_model = os.environ.get("EVAL_LLM_JUDGE_MODEL", "qwen3.5:4b")
+        answer_model = settings.ollama_model
 
     # Load dataset
     data_path = Path(__file__).resolve().parent / "data" / "locomo10.json"
@@ -333,7 +293,7 @@ async def main() -> None:
             continue
 
         # Retrieve raw conversation turns from locomo_eval
-        turns = retrieve_raw_turns(qdrant, openai_sync, question, conv_id)
+        turns = retrieve_raw_turns(qdrant, embedding_service, question, conv_id)
 
         if not turns:
             per_pair_results.append(
