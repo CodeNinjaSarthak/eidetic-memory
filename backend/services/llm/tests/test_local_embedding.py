@@ -180,3 +180,63 @@ async def test_qdrant_collection_dimension_mismatch_error() -> None:
         match="Qdrant collection 'eidetic_memories' has vector dimension 1536, but the configured embedding dimension is 768",
     ):
         await store._ensure_collection()
+
+
+# 11. Concurrent embedding requests lazy-load the model exactly once.
+@pytest.mark.asyncio
+async def test_concurrent_embedding_model_initialization_happens_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import asyncio
+    import sys
+    import threading
+    import time
+    import llm.embeddings.local as local_module
+
+    # Reset cache to ensure model is not already loaded
+    monkeypatch.setattr(local_module, "_MODEL_CACHE", {})
+
+    init_count = 0
+    init_lock = threading.Lock()
+
+    class FakeSentenceTransformer:
+        def __init__(self, model_name: str, device: str) -> None:
+            nonlocal init_count
+            with init_lock:
+                init_count += 1
+            # Sleep briefly to simulate heavy weight loading and expose races if unsynchronized
+            time.sleep(0.05)
+
+        def encode(self, sentences, normalize_embeddings=True, show_progress_bar=False):
+            if isinstance(sentences, str):
+                return [0.1, 0.2, 0.3]
+            return [[0.1, 0.2, 0.3] for _ in sentences]
+
+        def get_sentence_embedding_dimension(self):
+            return 3
+
+    mock_st_module = MagicMock()
+    mock_st_module.SentenceTransformer = FakeSentenceTransformer
+    monkeypatch.setitem(sys.modules, "sentence_transformers", mock_st_module)
+
+    service = LocalEmbeddingService(model_name="concurrent-test-model")
+
+    # Issue multiple concurrent calls to embed() and embed_batch() via the public API
+    tasks = [
+        service.embed(f"text_{i}") for i in range(4)
+    ] + [
+        service.embed_batch([f"batch_{i}_a", f"batch_{i}_b"]) for i in range(4)
+    ]
+
+    results = await asyncio.gather(*tasks)
+
+    # Verify results from public API
+    assert len(results) == 8
+    for vec in results[:4]:
+        assert vec == [0.1, 0.2, 0.3]
+    for batch_vecs in results[4:]:
+        assert batch_vecs == [[0.1, 0.2, 0.3], [0.1, 0.2, 0.3]]
+
+    # Model constructor must have been called exactly once
+    assert init_count == 1
+

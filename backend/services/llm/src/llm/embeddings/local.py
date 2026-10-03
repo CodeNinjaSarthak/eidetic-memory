@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import threading
 from typing import Any
 
 from llm.embeddings.base import AbstractEmbeddingService, EmbeddingError
@@ -10,6 +11,7 @@ logger = logging.getLogger(__name__)
 
 # Process-level model cache keyed by f"{model_name}:{device}"
 _MODEL_CACHE: dict[str, Any] = {}
+_MODEL_LOCK = threading.Lock()
 
 
 def get_default_device(requested_device: str | None = None) -> str:
@@ -51,21 +53,25 @@ class LocalEmbeddingService(AbstractEmbeddingService):
         if cache_key in _MODEL_CACHE:
             return _MODEL_CACHE[cache_key]
 
-        try:
-            from sentence_transformers import SentenceTransformer
+        with _MODEL_LOCK:
+            if cache_key in _MODEL_CACHE:
+                return _MODEL_CACHE[cache_key]
 
-            logger.info(
-                "Loading local SentenceTransformer model '%s' on device '%s'...",
-                self.model_name,
-                self.device,
-            )
-            model = SentenceTransformer(self.model_name, device=self.device)
-            _MODEL_CACHE[cache_key] = model
-            return model
-        except Exception as e:
-            raise EmbeddingError(
-                f"Failed to load local SentenceTransformer model '{self.model_name}': {e}"
-            ) from e
+            try:
+                from sentence_transformers import SentenceTransformer
+
+                logger.info(
+                    "Loading local SentenceTransformer model '%s' on device '%s'...",
+                    self.model_name,
+                    self.device,
+                )
+                model = SentenceTransformer(self.model_name, device=self.device)
+                _MODEL_CACHE[cache_key] = model
+                return model
+            except Exception as e:
+                raise EmbeddingError(
+                    f"Failed to load local SentenceTransformer model '{self.model_name}': {e}"
+                ) from e
 
     @property
     def model(self) -> Any:

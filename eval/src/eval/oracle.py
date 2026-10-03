@@ -10,6 +10,27 @@ if TYPE_CHECKING:
     from collections.abc import Iterable
 
 
+import re
+
+
+def _parse_dia_ids(evidence_ids: Iterable[str]) -> list[str]:
+    dia_ids: list[str] = []
+    for raw_item in evidence_ids:
+        if not raw_item:
+            continue
+        tokens = re.split(r"[;\s,]+", str(raw_item))
+        for tok in tokens:
+            tok = tok.strip()
+            if not tok:
+                continue
+            m = re.match(r"^(D\d+):0*(\d+)$", tok)
+            if m:
+                dia_ids.append(f"{m.group(1)}:{m.group(2)}")
+            else:
+                dia_ids.append(tok)
+    return dia_ids
+
+
 def oracle_speakers_from_evidence(
     evidence_ids: Iterable[str],
     turn_speaker_map: dict[str, str],
@@ -26,13 +47,21 @@ def oracle_speakers_from_evidence(
     matched_speakers: list[str] = []
     seen: set[str] = set()
 
-    for eid in evidence_ids:
+    parsed_ids = _parse_dia_ids(evidence_ids)
+    for eid in parsed_ids:
         speaker = turn_speaker_map.get(eid)
         if speaker and speaker not in seen:
             matched_speakers.append(speaker)
             seen.add(speaker)
 
+    if not matched_speakers and turn_speaker_map:
+        for spk in turn_speaker_map.values():
+            if spk not in seen:
+                matched_speakers.append(spk)
+                seen.add(spk)
+
     return matched_speakers
+
 
 
 class OracleSpeakerRouter:

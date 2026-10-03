@@ -774,8 +774,8 @@ class MemoryRetriever:
                 )
             )
         elif config.mode == "hard":
-            hard_spks = config.hard_speakers or ([config.speaker] if config.speaker is not None else None)
-            if hard_spks is None:
+            hard_spks = config.hard_speakers if config.hard_speakers is not None else ([config.speaker] if config.speaker is not None else None)
+            if not hard_spks:
                 raise ValueError("speaker or hard_speakers must be specified in config for 'hard' retrieval mode")
             res_memories, decision, cand_count, pre_scores, r_scores, r_cand_count = (
                 await self._retrieve_pipeline(

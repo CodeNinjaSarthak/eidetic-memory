@@ -706,6 +706,87 @@ async def test_concurrent_evaluation_equivalence_and_ordering(tmp_path):
     assert seq_lines == conc_lines
 
 
+# 27. Hard speaker isolation wiring and single/cross speaker derivation
+@pytest.mark.asyncio
+async def test_hard_speaker_isolation_single_and_cross_speaker_derivation():
+    single_spk_entry = {
+        "question_id": "q_single",
+        "category": 1,
+        "question": "What did Alice say?",
+        "sample_id": "sample-1",
+        "gold_evidence_ids": ["D1:1"],
+        "turn_speaker_map": {"D1:1": "Alice", "D2:1": "Bob"},
+    }
+    cross_spk_entry = {
+        "question_id": "q_cross",
+        "category": 3,
+        "question": "What did Alice and Bob discuss?",
+        "sample_id": "sample-1",
+        "gold_evidence_ids": ["D1:1; D2:1"],
+        "turn_speaker_map": {"D1:1": "Alice", "D2:1": "Bob"},
+    }
+
+    mock_retriever = AsyncMock()
+    mock_retriever.retrieve_with_config.return_value = RetrievalResult(
+        memories=[_make_fact("m1", ["D1:1"])],
+        retrieval_mode="hard",
+        candidate_count=1,
+        top_k=10,
+    )
+
+    runner = ExperimentRunner(ExperimentConfig(retrieval_mode="hard"))
+
+    # Test single speaker gold evidence
+    await runner.run_evaluation([single_spk_entry], mock_retriever)
+    call_cfg = mock_retriever.retrieve_with_config.call_args[1]["config"]
+    assert call_cfg.mode == "hard"
+    assert call_cfg.hard_speakers == ["Alice"]
+
+    # Test cross speaker gold evidence
+    await runner.run_evaluation([cross_spk_entry], mock_retriever)
+    call_cfg = mock_retriever.retrieve_with_config.call_args[1]["config"]
+    assert call_cfg.mode == "hard"
+    assert set(call_cfg.hard_speakers) == {"Alice", "Bob"}
+
+
+@pytest.mark.asyncio
+async def test_flat_and_adaptive_modes_do_not_use_gold_speaker_filtering():
+    qa_entry = {
+        "question_id": "q1",
+        "category": 1,
+        "question": "What is the weather?",
+        "sample_id": "sample-1",
+        "gold_evidence_ids": ["D1:1"],
+        "turn_speaker_map": {"D1:1": "Alice", "D2:1": "Bob"},
+    }
+
+    mock_retriever = AsyncMock()
+    mock_retriever.retrieve_with_config.return_value = RetrievalResult(
+        memories=[_make_fact("m1", ["D1:1"])],
+        retrieval_mode="flat",
+        candidate_count=1,
+        top_k=10,
+    )
+
+    runner_flat = ExperimentRunner(ExperimentConfig(retrieval_mode="flat"))
+    await runner_flat.run_evaluation([qa_entry], mock_retriever)
+    flat_cfg = mock_retriever.retrieve_with_config.call_args[1]["config"]
+    assert flat_cfg.mode == "flat"
+    assert flat_cfg.hard_speakers is None
+    assert flat_cfg.speaker is None
+    assert flat_cfg.oracle_speakers is None
+
+    mock_retriever.retrieve_with_config.return_value.retrieval_mode = "adaptive"
+    runner_adaptive = ExperimentRunner(ExperimentConfig(retrieval_mode="adaptive"))
+    await runner_adaptive.run_evaluation([qa_entry], mock_retriever)
+    adaptive_cfg = mock_retriever.retrieve_with_config.call_args[1]["config"]
+    assert adaptive_cfg.mode == "adaptive"
+    assert adaptive_cfg.hard_speakers is None
+    assert adaptive_cfg.speaker is None
+    assert adaptive_cfg.oracle_speakers is None
+
+
+
 
 
 
