@@ -583,4 +583,129 @@ def test_direct_locomo_ingestion_payload_contract():
     assert fact.metadata["speaker"] == "Caroline"
 
 
+# 24. ExperimentRunner progress reporting
+@pytest.mark.asyncio
+async def test_runner_progress_reporting():
+    qa_entry = {
+        "question_id": "q1",
+        "category": 1,
+        "question": "What did Alice say?",
+        "sample_id": "sample-1",
+        "gold_evidence_ids": ["D1:1"],
+        "turn_speaker_map": {"D1:1": "Alice"},
+    }
+    fact = _make_fact("m1", ["D1:1"])
+
+    mock_retriever = AsyncMock()
+    mock_retriever.retrieve_with_config.return_value = RetrievalResult(
+        memories=[fact],
+        retrieval_mode="flat",
+        candidate_count=1,
+        top_k=10,
+    )
+
+    runner_progress = ExperimentRunner(ExperimentConfig(retrieval_mode="flat"), show_progress=True)
+    results_p, agg_p = await runner_progress.run_evaluation([qa_entry], mock_retriever)
+    assert len(results_p) == 1
+
+    runner_no_progress = ExperimentRunner(ExperimentConfig(retrieval_mode="flat"), show_progress=False)
+    results_np, agg_np = await runner_no_progress.run_evaluation([qa_entry], mock_retriever)
+    assert len(results_np) == 1
+
+
+# 25. Invalid concurrency rejection
+def test_invalid_concurrency_rejection():
+    with pytest.raises(ValueError, match="concurrency must be >= 1"):
+        ExperimentRunner(ExperimentConfig(), concurrency=0)
+    with pytest.raises(ValueError, match="concurrency must be >= 1"):
+        ExperimentRunner(ExperimentConfig(), concurrency=-5)
+
+    from eval.run_experiment import parse_args_to_config
+    with pytest.raises(SystemExit):
+        parse_args_to_config(["--concurrency", "0"])
+
+
+# 26. Concurrent evaluation produces identical ordering and metrics as sequential
+@pytest.mark.asyncio
+async def test_concurrent_evaluation_equivalence_and_ordering(tmp_path):
+    import asyncio
+    import random
+
+    qa_entries = [
+        {
+            "question_id": f"q{i}",
+            "category": (i % 3) + 1,
+            "question": f"Question {i}?",
+            "sample_id": f"sample-{i}",
+            "gold_evidence_ids": [f"D{i}:1"],
+            "turn_speaker_map": {f"D{i}:1": f"Speaker_{i}"},
+        }
+        for i in range(10)
+    ]
+
+    mock_retriever = MagicMock()
+
+    async def mock_retrieve(query: str, user_id: str, config: Any) -> RetrievalResult:
+        # Simulate variable network latency to scramble completion order
+        await asyncio.sleep(random.uniform(0.001, 0.01))
+        q_idx = int(query.split()[1].replace("?", ""))
+        return RetrievalResult(
+            memories=[_make_fact(f"m_{q_idx}", [f"D{q_idx}:1"])],
+            retrieval_mode="flat",
+            candidate_count=1,
+            top_k=10,
+            latency_ms=10.0 + q_idx,
+        )
+
+    mock_retriever.retrieve_with_config = AsyncMock(side_effect=mock_retrieve)
+
+    cfg = ExperimentConfig(run_name="concurrency_test", retrieval_mode="flat")
+
+    # Sequential run
+    runner_seq = ExperimentRunner(cfg, concurrency=1, show_progress=False)
+    seq_jsonl = tmp_path / "seq.jsonl"
+    seq_summary = tmp_path / "seq_summary.json"
+    seq_results, seq_agg = await runner_seq.run_evaluation(
+        qa_entries, mock_retriever, jsonl_output_path=seq_jsonl, summary_output_path=seq_summary
+    )
+
+    # Concurrent run
+    runner_conc = ExperimentRunner(cfg, concurrency=4, show_progress=False)
+    conc_jsonl = tmp_path / "conc.jsonl"
+    conc_summary = tmp_path / "conc_summary.json"
+    conc_results, conc_agg = await runner_conc.run_evaluation(
+        qa_entries, mock_retriever, jsonl_output_path=conc_jsonl, summary_output_path=conc_summary
+    )
+
+    # Verify length
+    assert len(seq_results) == len(conc_results) == 10
+
+    # Verify deterministic question_id order
+    seq_ids = [r.question_id for r in seq_results]
+    conc_ids = [r.question_id for r in conc_results]
+    assert seq_ids == conc_ids == [f"q{i}" for i in range(10)]
+
+    # Verify identical per-question metrics
+    for r_seq, r_conc in zip(seq_results, conc_results):
+        assert r_seq.question_id == r_conc.question_id
+        assert r_seq.recall_at_5 == r_conc.recall_at_5
+        assert r_seq.mrr == r_conc.mrr
+        assert r_seq.latency_ms == r_conc.latency_ms
+
+    # Verify aggregate equality
+    assert seq_agg.total_queries == conc_agg.total_queries
+    assert seq_agg.mean_recall_at_5 == conc_agg.mean_recall_at_5
+    assert seq_agg.mean_mrr == conc_agg.mean_mrr
+    assert seq_agg.mean_latency_ms == conc_agg.mean_latency_ms
+
+    # Verify JSONL output line-by-line equality
+    with open(seq_jsonl, "r", encoding="utf-8") as f:
+        seq_lines = f.readlines()
+    with open(conc_jsonl, "r", encoding="utf-8") as f:
+        conc_lines = f.readlines()
+    assert seq_lines == conc_lines
+
+
+
+
 

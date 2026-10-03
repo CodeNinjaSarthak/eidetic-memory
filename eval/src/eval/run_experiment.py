@@ -140,6 +140,17 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Limit evaluation to the first N questions (useful for smoke testing).",
     )
+    parser.add_argument(
+        "--no-progress",
+        action="store_true",
+        help="Disable progress bar during evaluation.",
+    )
+    parser.add_argument(
+        "--concurrency",
+        type=int,
+        default=1,
+        help="Number of questions to evaluate concurrently (default: 1).",
+    )
     return parser
 
 
@@ -147,6 +158,8 @@ def parse_args_to_config(args_list: list[str] | None = None) -> tuple[Experiment
     """Parse CLI arguments into an ExperimentConfig and raw Namespace."""
     parser = build_parser()
     args = parser.parse_args(args_list)
+    if args.concurrency < 1:
+        parser.error(f"--concurrency must be an integer >= 1, got {args.concurrency}")
 
     config = ExperimentConfig(
         run_name=args.run_name,
@@ -214,8 +227,13 @@ async def main_async(args_list: list[str] | None = None) -> int:
     jsonl_output_path = output_dir / f"{config.run_name}.jsonl"
     summary_output_path = output_dir / f"{config.run_name}_summary.json"
 
-    print(f"Starting evaluation run '{config.run_name}' (mode={config.retrieval_mode})...")
-    runner = ExperimentRunner(config)
+    print(f"Starting evaluation run '{config.run_name}' (mode={config.retrieval_mode}, concurrency={args.concurrency})...")
+    runner = ExperimentRunner(
+        config,
+        show_progress=not args.no_progress,
+        concurrency=args.concurrency,
+    )
+
     results, aggregate = await runner.run_evaluation(
         qa_entries=qa_entries,
         retriever=retriever,
