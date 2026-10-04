@@ -59,12 +59,10 @@ class ExperimentRunner:
         if mode == "hard":
             ret_config = self.config.to_retrieval_config(
                 hard_speakers=gold_speakers,
-                speaker=gold_speakers[0] if gold_speakers else None,
             )
         elif mode == "soft":
             ret_config = self.config.to_retrieval_config(
                 soft_speakers=gold_speakers,
-                target_speaker=gold_speakers[0] if gold_speakers else None,
             )
         elif mode == "oracle":
             ret_config = self.config.to_retrieval_config(

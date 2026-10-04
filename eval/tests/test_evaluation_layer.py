@@ -773,6 +773,7 @@ async def test_flat_and_adaptive_modes_do_not_use_gold_speaker_filtering():
     flat_cfg = mock_retriever.retrieve_with_config.call_args[1]["config"]
     assert flat_cfg.mode == "flat"
     assert flat_cfg.hard_speakers is None
+    assert flat_cfg.soft_speakers is None
     assert flat_cfg.speaker is None
     assert flat_cfg.oracle_speakers is None
 
@@ -782,8 +783,99 @@ async def test_flat_and_adaptive_modes_do_not_use_gold_speaker_filtering():
     adaptive_cfg = mock_retriever.retrieve_with_config.call_args[1]["config"]
     assert adaptive_cfg.mode == "adaptive"
     assert adaptive_cfg.hard_speakers is None
+    assert adaptive_cfg.soft_speakers is None
     assert adaptive_cfg.speaker is None
     assert adaptive_cfg.oracle_speakers is None
+
+
+@pytest.mark.asyncio
+async def test_soft_speaker_evaluation_wiring():
+    single_spk_entry = {
+        "question_id": "q_single",
+        "category": 1,
+        "question": "What did Alice say?",
+        "sample_id": "sample-1",
+        "gold_evidence_ids": ["D1:1"],
+        "turn_speaker_map": {"D1:1": "Alice", "D2:1": "Bob"},
+    }
+    cross_spk_entry = {
+        "question_id": "q_cross",
+        "category": 3,
+        "question": "What did Alice and Bob discuss?",
+        "sample_id": "sample-1",
+        "gold_evidence_ids": ["D1:1; D2:1"],
+        "turn_speaker_map": {"D1:1": "Alice", "D2:1": "Bob"},
+    }
+
+    mock_retriever = AsyncMock()
+    mock_retriever.retrieve_with_config.return_value = RetrievalResult(
+        memories=[_make_fact("m1", ["D1:1"])],
+        retrieval_mode="soft",
+        candidate_count=1,
+        top_k=10,
+    )
+
+    runner = ExperimentRunner(ExperimentConfig(retrieval_mode="soft"))
+
+    # 1. Single-speaker Soft -> soft_speakers == ["Alice"]
+    await runner.run_evaluation([single_spk_entry], mock_retriever)
+    call_cfg = mock_retriever.retrieve_with_config.call_args[1]["config"]
+    assert call_cfg.mode == "soft"
+    assert call_cfg.soft_speakers == ["Alice"]
+    assert call_cfg.hard_speakers is None
+    assert call_cfg.speaker is None
+
+    # 2. Cross-speaker Soft -> contains both Alice and Bob
+    await runner.run_evaluation([cross_spk_entry], mock_retriever)
+    call_cfg = mock_retriever.retrieve_with_config.call_args[1]["config"]
+    assert call_cfg.mode == "soft"
+    assert set(call_cfg.soft_speakers) == {"Alice", "Bob"}
+
+    # 3. soft_speakers is not hard_speakers
+    assert call_cfg.soft_speakers != call_cfg.hard_speakers
+    assert call_cfg.hard_speakers is None
+
+
+@pytest.mark.asyncio
+async def test_soft_mode_does_not_apply_qdrant_speaker_filtering():
+    mock_store = AsyncMock()
+    mock_store.search_scored.return_value = []
+    mock_store.list.return_value = []
+
+    mock_embedding = AsyncMock()
+    mock_embedding.embed.return_value = [0.1] * 1536
+
+    retriever = MemoryRetriever(
+        store=mock_store,
+        embedding_service=mock_embedding,
+        top_k=5,
+    )
+
+    soft_config = RetrievalConfig(mode="soft", soft_speakers=["Alice", "Bob"])
+    await retriever.retrieve_with_config(
+        query="test query",
+        user_id="test_user",
+        config=soft_config,
+    )
+
+    # In soft mode, candidate search in vector store should be called with speaker=None (no hard filter)
+    assert mock_store.search_scored.call_count >= 1
+    for call in mock_store.search_scored.call_args_list:
+        assert call.kwargs.get("speaker") is None
+
+    mock_store.reset_mock()
+
+    hard_config = RetrievalConfig(mode="hard", hard_speakers=["Alice", "Bob"])
+    await retriever.retrieve_with_config(
+        query="test query",
+        user_id="test_user",
+        config=hard_config,
+    )
+
+    # In hard mode, candidate search in vector store should pass speaker filter
+    assert mock_store.search_scored.call_count >= 1
+    for call in mock_store.search_scored.call_args_list:
+        assert call.kwargs.get("speaker") == ["Alice", "Bob"]
 
 
 
