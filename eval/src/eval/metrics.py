@@ -15,6 +15,9 @@ if TYPE_CHECKING:
 K_VALUES = [5, 10, 20, 30, 50, 100]
 
 
+import re
+
+
 def extract_gold_evidence(qa_entry: dict[str, Any]) -> list[str]:
     """Extract gold evidence turn IDs for a question from LoCoMo evaluation dataset representation.
 
@@ -34,7 +37,15 @@ def extract_gold_evidence(qa_entry: dict[str, Any]) -> list[str]:
     if not isinstance(evidence, list):
         return []
 
-    return [str(item) for item in evidence if item is not None and str(item).strip()]
+    result: list[str] = []
+    pattern = re.compile(r"D\d+:\d+")
+    for item in evidence:
+        if item is not None and str(item).strip():
+            matches = pattern.findall(str(item))
+            result.extend(matches)
+
+    return result
+
 
 
 def match_provenance(

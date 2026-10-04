@@ -878,7 +878,7 @@ async def test_soft_mode_does_not_apply_qdrant_speaker_filtering():
         assert call.kwargs.get("speaker") == ["Alice", "Bob"]
 
 
-
-
-
-
+def test_extract_gold_evidence_malformed_locomo_strings():
+    assert extract_gold_evidence({"gold_evidence_ids": ["D8:6; D9:17"]}) == ["D8:6", "D9:17"]
+    assert extract_gold_evidence({"gold_evidence_ids": ["D9:1 D4:4 D4:6"]}) == ["D9:1", "D4:4", "D4:6"]
+    assert extract_gold_evidence({"gold_evidence_ids": ["D30:05"]}) == ["D30:05"]

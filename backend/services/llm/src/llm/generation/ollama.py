@@ -4,6 +4,7 @@ import json
 import os
 from typing import Any
 
+import httpx
 from openai import AsyncOpenAI
 
 from llm.generation.base import AbstractLLMService, LLMError
@@ -148,3 +149,65 @@ class OllamaService(AbstractLLMService):
             raise
         except Exception as e:
             raise LLMError(f"Ollama tool completion failed: {e}") from e
+
+    async def complete_native(
+        self,
+        messages: list[dict[str, str]],
+        system: str = "",
+        temperature: float = 0.0,
+        max_tokens: int | None = None,
+    ) -> str:
+        """Generate a text completion using Ollama's native /api/chat endpoint with thinking disabled.
+
+        This uses Ollama's native API specifically to disable Qwen reasoning (`"think": false`)
+        so response content is returned directly in message.content.
+
+        Args:
+            messages: Conversation messages in {"role": ..., "content": ...} format.
+            system: System prompt to guide the model.
+            temperature: Sampling temperature.
+            max_tokens: Optional maximum completion tokens.
+
+        Returns:
+            The model's text response.
+
+        Raises:
+            LLMError: If the request fails.
+        """
+        try:
+            base_native_url = self.base_url.removesuffix("/v1").rstrip("/")
+            url = f"{base_native_url}/api/chat"
+
+            formatted_messages: list[dict[str, str]] = []
+            if system:
+                formatted_messages.append({"role": "system", "content": system})
+            formatted_messages.extend(messages)
+
+            options: dict[str, Any] = {"temperature": temperature}
+            if max_tokens is not None:
+                options["num_predict"] = max_tokens
+
+            payload: dict[str, Any] = {
+                "model": self._model,
+                "messages": formatted_messages,
+                "stream": False,
+                "think": False,
+                "options": options,
+            }
+
+            async with httpx.AsyncClient(timeout=120.0) as client:
+                response = await client.post(url, json=payload)
+                response.raise_for_status()
+                data = response.json()
+
+            message = data.get("message")
+            if not isinstance(message, dict):
+                return ""
+            content = message.get("content")
+            if content is None:
+                return ""
+            return str(content)
+        except LLMError:
+            raise
+        except Exception as e:
+            raise LLMError(f"Ollama native completion failed: {e}") from e
