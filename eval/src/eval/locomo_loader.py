@@ -89,12 +89,18 @@ def extract_qa_entries(
 
             q_id = qa.get("id") or f"{sample_id}_q{q_idx + 1}"
 
+            ans = qa.get("answer", "")
+            if int(cat_id) == 5:
+                ans = ""
+            adv_ans = qa.get("adversarial_answer")
+
             qa_entries.append(
                 {
                     "question_id": str(q_id),
                     "sample_id": str(sample_id),
                     "question": str(qa.get("question", "")),
-                    "answer": qa.get("answer", ""),
+                    "answer": ans,
+                    "adversarial_answer": adv_ans if adv_ans is not None else qa.get("adversarial"),
                     "gold_evidence_ids": evidence_ids,
                     "category": int(cat_id),
                     "category_label": CATEGORIES.get(cat_id, f"Category_{cat_id}"),
