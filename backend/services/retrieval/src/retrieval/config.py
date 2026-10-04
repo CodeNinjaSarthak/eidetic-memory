@@ -91,6 +91,9 @@ class RetrievalResult:
     reranker_scores: dict[str, float] | None = None
     latency_ms: float | None = None
     top_k: int = 5
+    semantic_scores: dict[str, float] | None = None
+    bm25_scores: dict[str, float] | None = None
+    fused_scores: dict[str, float] | None = None
 
     @property
     def final_memories(self) -> list[MemoryFact]:

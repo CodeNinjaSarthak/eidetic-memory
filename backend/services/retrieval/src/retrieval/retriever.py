@@ -630,6 +630,9 @@ class MemoryRetriever:
             reranker_scores = None
             reranker_candidate_count = 0
 
+        semantic_scores = {c.fact.id: c.semantic_score for c in fused_candidates}
+        bm25_scores = {c.fact.id: c.bm25_score for c in fused_candidates}
+
         return (
             memories,
             routing_decision,
@@ -637,6 +640,8 @@ class MemoryRetriever:
             pre_rerank_scores,
             reranker_scores,
             reranker_candidate_count,
+            semantic_scores,
+            bm25_scores,
         )
 
     async def retrieve_hybrid(
@@ -659,7 +664,7 @@ class MemoryRetriever:
     ) -> list[MemoryFact]:
         """Perform hybrid (semantic + BM25 + temporal + soft speaker) retrieval with optional reranking."""
         effective_top_k = top_k if top_k is not None else self._top_k
-        memories, _, _, _, _, _ = await self._retrieve_pipeline(
+        memories, _, _, _, _, _, _, _ = await self._retrieve_pipeline(
             query=query,
             user_id=user_id,
             top_k=effective_top_k,
@@ -699,7 +704,7 @@ class MemoryRetriever:
     ) -> AdaptiveRetrievalResult:
         """Perform adaptive speaker-routed hybrid retrieval with optional reranking."""
         effective_top_k = top_k if top_k is not None else self._top_k
-        memories, routing_decision, _, _, _, _ = await self._retrieve_pipeline(
+        memories, routing_decision, _, _, _, _, _, _ = await self._retrieve_pipeline(
             query=query,
             user_id=user_id,
             top_k=effective_top_k,
@@ -750,7 +755,7 @@ class MemoryRetriever:
                 reranker = self._reranker_cache[model_name]
 
         if config.mode == "flat":
-            res_memories, decision, cand_count, pre_scores, r_scores, r_cand_count = (
+            res_memories, decision, cand_count, pre_scores, r_scores, r_cand_count, sem_scores, b25_scores = (
                 await self._retrieve_pipeline(
                     query=query,
                     user_id=user_id,
@@ -777,7 +782,7 @@ class MemoryRetriever:
             hard_spks = config.hard_speakers if config.hard_speakers is not None else ([config.speaker] if config.speaker is not None else None)
             if not hard_spks:
                 raise ValueError("speaker or hard_speakers must be specified in config for 'hard' retrieval mode")
-            res_memories, decision, cand_count, pre_scores, r_scores, r_cand_count = (
+            res_memories, decision, cand_count, pre_scores, r_scores, r_cand_count, sem_scores, b25_scores = (
                 await self._retrieve_pipeline(
                     query=query,
                     user_id=user_id,
@@ -802,7 +807,7 @@ class MemoryRetriever:
             )
         elif config.mode == "soft":
             soft_spks = config.soft_speakers or ([config.target_speaker] if config.target_speaker is not None else ([config.speaker] if config.speaker is not None else None))
-            res_memories, decision, cand_count, pre_scores, r_scores, r_cand_count = (
+            res_memories, decision, cand_count, pre_scores, r_scores, r_cand_count, sem_scores, b25_scores = (
                 await self._retrieve_pipeline(
                     query=query,
                     user_id=user_id,
@@ -826,7 +831,7 @@ class MemoryRetriever:
                 )
             )
         elif config.mode == "adaptive":
-            res_memories, decision, cand_count, pre_scores, r_scores, r_cand_count = (
+            res_memories, decision, cand_count, pre_scores, r_scores, r_cand_count, sem_scores, b25_scores = (
                 await self._retrieve_pipeline(
                     query=query,
                     user_id=user_id,
@@ -855,7 +860,7 @@ class MemoryRetriever:
                 oracle_decision = RoutingDecision(mode="speaker", speakers=oracle_spks)
             else:
                 oracle_decision = RoutingDecision(mode="global", speakers=[])
-            res_memories, decision, cand_count, pre_scores, r_scores, r_cand_count = (
+            res_memories, decision, cand_count, pre_scores, r_scores, r_cand_count, sem_scores, b25_scores = (
                 await self._retrieve_pipeline(
                     query=query,
                     user_id=user_id,
@@ -894,6 +899,9 @@ class MemoryRetriever:
             reranker_scores=r_scores,
             latency_ms=elapsed_ms,
             top_k=top_k,
+            semantic_scores=sem_scores,
+            bm25_scores=b25_scores,
+            fused_scores=pre_scores,
         )
 
     async def retrieve(

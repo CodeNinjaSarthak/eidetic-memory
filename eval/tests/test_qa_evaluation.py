@@ -19,7 +19,11 @@ import pytest
 from eval.locomo_loader import extract_qa_entries
 from eval.models import QAEvaluationResult
 from eval.qa_aggregation import aggregate_qa_results
-from eval.qa_generator import format_qa_context, generate_qa_answer
+from eval.qa_generator import (
+    QA_SYSTEM_PROMPT,
+    format_qa_context,
+    generate_qa_answer,
+)
 from eval.qa_metrics import (
     calculate_adversarial_metrics,
     exact_match_score,
@@ -174,10 +178,10 @@ def test_format_qa_context_metadata():
         id="m1",
         user_id="user1",
         content="Caroline visited Japan in spring.",
-        metadata={"speaker": "Caroline", "session_datetime": "2023-04-10"},
+        metadata={"speaker": "Caroline", "source_timestamp": "2023-04-10"},
     )
     context = format_qa_context([fact])
-    assert "Memory 1 [Speaker: Caroline, Date/Time: 2023-04-10]:" in context
+    assert "Memory 1 [Speaker: Caroline, Conversation date/time: 2023-04-10]:" in context
     assert "Caroline visited Japan in spring." in context
 
 
@@ -214,3 +218,100 @@ async def test_generate_qa_answer_prompt_construction():
     # Ensure gold answer or gold evidence IDs are not present in prompt
     assert "D1:1" not in user_content
     assert "reference_answer" not in user_content
+    assert call_kwargs["system"] == QA_SYSTEM_PROMPT
+
+
+def test_qa_system_prompt_constraints():
+    assert "ONLY the supplied memories" in QA_SYSTEM_PROMPT
+    assert "Return ONLY the answer itself" in QA_SYSTEM_PROMPT
+    assert "Be concise and match the granularity requested by the question" in QA_SYSTEM_PROMPT
+    assert 'The provided "Conversation date/time" is the date/time of the conversation containing that memory' in QA_SYSTEM_PROMPT
+    assert 'Relative expressions in the memory such as "yesterday", "last week", "last year", etc. must be interpreted relative to that conversation date/time' in QA_SYSTEM_PROMPT
+    assert "Do not output the conversation timestamp itself unless it is actually the answer to the question" in QA_SYSTEM_PROMPT
+    assert 'For questions asking "when"' in QA_SYSTEM_PROMPT
+    assert "For questions asking for a fact/list" in QA_SYSTEM_PROMPT
+    assert 'Do not mention "Memory 1", "Memory 2"' in QA_SYSTEM_PROMPT
+    assert "Do not invent or infer unsupported details" in QA_SYSTEM_PROMPT
+    assert "I don't know." in QA_SYSTEM_PROMPT
+
+
+@pytest.mark.asyncio
+async def test_user_id_convention_matches_ingestion():
+    from eval.config import ExperimentConfig
+    from eval.run_qa_experiment import evaluate_single_qa_entry
+
+    entry = {
+        "question_id": "conv-26_q1",
+        "sample_id": "conv-26",
+        "question": "What did Melanie plan?",
+        "answer": "Adoption",
+        "category": 1,
+        "gold_evidence_ids": ["D1:1"],
+        "turn_speaker_map": {},
+    }
+
+    config = ExperimentConfig(run_name="test", retrieval_mode="flat")
+    mock_retriever = MagicMock()
+    mock_ret_result = MagicMock()
+    mock_ret_result.final_memories = []
+    mock_ret_result.memories = []
+    mock_ret_result.candidate_count = 0
+    mock_ret_result.routing_decision = None
+    mock_ret_result.latency_ms = 10.0
+    mock_retriever.retrieve_with_config = AsyncMock(return_value=mock_ret_result)
+
+    mock_ollama = MagicMock()
+    mock_ollama.complete_native = AsyncMock(return_value="Adoption")
+
+    await evaluate_single_qa_entry(
+        entry=entry,
+        config=config,
+        retriever=mock_retriever,
+        ollama_service=mock_ollama,
+    )
+
+    mock_retriever.retrieve_with_config.assert_called_once()
+    call_kwargs = mock_retriever.retrieve_with_config.call_args.kwargs
+    assert call_kwargs["user_id"] == "locomo_eval_conv_26"
+
+
+@pytest.mark.asyncio
+async def test_evaluate_single_qa_entry_routing_decision_fields():
+    from eval.config import ExperimentConfig
+    from eval.run_qa_experiment import evaluate_single_qa_entry
+    from retrieval.speaker_router import RoutingDecision
+
+    entry = {
+        "question_id": "conv-26_q1",
+        "sample_id": "conv-26",
+        "question": "What did Melanie plan?",
+        "answer": "Adoption",
+        "category": 1,
+        "gold_evidence_ids": ["D1:1"],
+        "turn_speaker_map": {},
+    }
+
+    config = ExperimentConfig(run_name="test", retrieval_mode="adaptive")
+    mock_retriever = MagicMock()
+    mock_ret_result = MagicMock()
+    mock_ret_result.final_memories = []
+    mock_ret_result.memories = []
+    mock_ret_result.candidate_count = 5
+    mock_ret_result.routing_decision = RoutingDecision(mode="speaker", speakers=["Melanie"])
+    mock_ret_result.latency_ms = 12.5
+    mock_retriever.retrieve_with_config = AsyncMock(return_value=mock_ret_result)
+
+    mock_ollama = MagicMock()
+    mock_ollama.complete_native = AsyncMock(return_value="Adoption")
+
+    res = await evaluate_single_qa_entry(
+        entry=entry,
+        config=config,
+        retriever=mock_retriever,
+        ollama_service=mock_ollama,
+    )
+
+    assert res.routing_mode == "speaker"
+    assert res.routing_speakers == ["Melanie"]
+
+

@@ -12,12 +12,15 @@ if TYPE_CHECKING:
 DEFAULT_MODEL = "qwen3.5:4b"
 
 QA_SYSTEM_PROMPT = (
-    "You are a factual AI assistant. Answer the user's question using ONLY the provided conversation memories.\n"
-    "Guidelines:\n"
-    "1. Rely strictly on clear facts directly mentioned in the context.\n"
-    "2. Be direct and concise.\n"
-    "3. Do not assume or extrapolate beyond the provided text.\n"
-    "4. If the answer cannot be determined from the provided memories, state that the answer cannot be determined from the memories."
+    "Answer the question using ONLY the supplied memories.\n"
+    "Return ONLY the answer itself — no explanation, reasoning, bullet points, memory references, citations, or phrases like \"Based on the provided memories\".\n"
+    "Be concise and match the granularity requested by the question.\n"
+    "The provided \"Conversation date/time\" is the date/time of the conversation containing that memory. Relative expressions in the memory such as \"yesterday\", \"last week\", \"last year\", etc. must be interpreted relative to that conversation date/time when answering. Do not output the conversation timestamp itself unless it is actually the answer to the question.\n"
+    "For questions asking \"when\", return the specific date/year/time supported by the relevant memory. Do not combine multiple memories into alternative dates unless the question explicitly asks for multiple events.\n"
+    "For questions asking for a fact/list, return the specific fact(s) stated in the relevant memories rather than broad paraphrases.\n"
+    "Do not mention \"Memory 1\", \"Memory 2\", etc.\n"
+    "Do not invent or infer unsupported details.\n"
+    "If the supplied memories genuinely do not contain the answer, return exactly: \"I don't know.\""
 )
 
 
@@ -28,7 +31,7 @@ def format_qa_context(memories: list[MemoryFact]) -> str:
         memories: List of MemoryFact objects (final retrieved memories only).
 
     Returns:
-        Formatted context string with provenance metadata (speaker, date/time) and content.
+        Formatted context string with provenance metadata (speaker, conversation date/time) and content.
     """
     if not memories:
         return "No memories retrieved."
@@ -48,7 +51,7 @@ def format_qa_context(memories: list[MemoryFact]) -> str:
         if speaker:
             header_parts.append(f"Speaker: {speaker}")
         if date_str:
-            header_parts.append(f"Date/Time: {date_str}")
+            header_parts.append(f"Conversation date/time: {date_str}")
 
         header = f" [{', '.join(header_parts)}]" if header_parts else ""
         formatted_items.append(f"Memory {idx}{header}:\n{mem.content}")

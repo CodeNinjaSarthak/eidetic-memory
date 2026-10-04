@@ -178,8 +178,8 @@ async def evaluate_single_qa_entry(
         ollama_service=ollama_service,
     )
 
-    routing_mode = ret_result.routing_decision.routing_mode if ret_result.routing_decision else None
-    routing_speakers = ret_result.routing_decision.target_speakers if ret_result.routing_decision else []
+    routing_mode = getattr(ret_result.routing_decision, "routing_mode", getattr(ret_result.routing_decision, "mode", None)) if ret_result.routing_decision else None
+    routing_speakers = getattr(ret_result.routing_decision, "target_speakers", getattr(ret_result.routing_decision, "speakers", [])) if ret_result.routing_decision else []
 
     if category == 5:
         ref_answer = None
