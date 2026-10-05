@@ -1,6 +1,6 @@
 """Behavioral unit tests for Ollama generation service."""
 
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -105,3 +105,43 @@ async def test_complete_wraps_client_exception_in_llm_error() -> None:
 
     with pytest.raises(LLMError, match="Ollama completion failed"):
         await service.complete(messages=[{"role": "user", "content": "hi"}])
+
+
+@pytest.mark.asyncio
+async def test_complete_native_sends_expected_payload() -> None:
+    service = OllamaService(base_url="http://localhost:11434", model="qwen3.5:4b")
+
+    mock_response = MagicMock()
+    mock_response.raise_for_status = MagicMock()
+    mock_response.json.return_value = {"message": {"content": "native response"}}
+
+    mock_client_instance = AsyncMock()
+    mock_client_instance.post = AsyncMock(return_value=mock_response)
+
+    with patch("httpx.AsyncClient") as mock_async_client_cls:
+        mock_async_client_cls.return_value.__aenter__.return_value = mock_client_instance
+
+        result = await service.complete_native(
+            messages=[{"role": "user", "content": "hello"}],
+            system="system prompt",
+            temperature=0.2,
+            max_tokens=50,
+        )
+
+    assert result == "native response"
+    mock_client_instance.post.assert_called_once()
+    call_args = mock_client_instance.post.call_args
+    url = call_args[0][0]
+    kwargs = call_args[1]
+    assert url == "http://localhost:11434/api/chat"
+    payload = kwargs["json"]
+    assert payload["think"] is False
+    assert payload["stream"] is False
+    assert payload["keep_alive"] == "30m"
+    assert payload["model"] == "qwen3.5:4b"
+    assert payload["messages"] == [
+        {"role": "system", "content": "system prompt"},
+        {"role": "user", "content": "hello"},
+    ]
+    assert payload["options"] == {"temperature": 0.2, "num_predict": 50}
+

@@ -192,6 +192,7 @@ class OllamaService(AbstractLLMService):
                 "messages": formatted_messages,
                 "stream": False,
                 "think": False,
+                "keep_alive": "30m",
                 "options": options,
             }
 
