@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import dataclasses
 import json
 from pathlib import Path
 import sys
@@ -35,7 +36,7 @@ from eval.config import ExperimentConfig
 from eval.locomo_loader import extract_qa_entries, load_locomo_dataset
 from eval.metrics import extract_gold_evidence
 from eval.models import AggregatedQAEvaluationResult, QAEvaluationResult
-from eval.oracle import oracle_speakers_from_evidence
+from eval.oracle import oracle_speakers_from_evidence, resolve_speakers
 from eval.qa_aggregation import aggregate_qa_results
 from eval.qa_generator import DEFAULT_MODEL, generate_qa_answer
 from eval.qa_metrics import calculate_adversarial_metrics, exact_match_score, token_f1_score
@@ -55,6 +56,13 @@ def build_parser() -> argparse.ArgumentParser:
         type=str,
         default="default_qa_experiment",
         help="Identifier name for this QA experiment run.",
+    )
+    parser.add_argument(
+        "--speaker-source",
+        type=str,
+        choices=["gold", "predicted", "wrong", "random"],
+        default="gold",
+        help="Speaker source for hard/soft/oracle: gold (leaks; upper bound), predicted (query-only router), wrong/random (controls).",
     )
     parser.add_argument(
         "--mode",
@@ -155,12 +163,17 @@ async def evaluate_single_qa_entry(
         user_id = f"locomo_eval_{sample_id.replace('-', '_')}"
 
     mode = config.retrieval_mode
+    cond_speakers = resolve_speakers(
+        config.speaker_source, question, q_id, gold_speakers, turn_map, config.speaker_seed
+    )
     if mode == "hard":
-        ret_config = config.to_retrieval_config(hard_speakers=gold_speakers)
+        ret_config = config.to_retrieval_config(hard_speakers=cond_speakers)
+        if not cond_speakers:
+            ret_config = dataclasses.replace(ret_config, mode="flat")
     elif mode == "soft":
-        ret_config = config.to_retrieval_config(soft_speakers=gold_speakers)
+        ret_config = config.to_retrieval_config(soft_speakers=cond_speakers)
     elif mode == "oracle":
-        ret_config = config.to_retrieval_config(oracle_speakers=gold_speakers)
+        ret_config = config.to_retrieval_config(oracle_speakers=cond_speakers)
     else:
         ret_config = config.to_retrieval_config()
 
@@ -231,6 +244,7 @@ async def main_async(args_list: list[str] | None = None) -> int:
         run_name=args.run_name,
         retrieval_mode=args.mode,
         top_k=args.top_k,
+        speaker_source=args.speaker_source,
     )
 
     print(f"Loading LoCoMo dataset from {args.dataset_path or 'default location'}...")

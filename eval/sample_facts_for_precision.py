@@ -191,12 +191,15 @@ def get_session_turns(
 
 async def main() -> None:
     settings = Settings()
-    client = AsyncQdrantClient(
-        url=settings.qdrant_url,
-        api_key=settings.qdrant_api_key.get_secret_value()
-        if settings.qdrant_api_key
-        else None,
-    )
+    if settings.qdrant_mode == "local":
+        client = AsyncQdrantClient(path=settings.qdrant_local_path)
+    else:
+        client = AsyncQdrantClient(
+            url=settings.qdrant_url,
+            api_key=settings.qdrant_api_key.get_secret_value()
+            if settings.qdrant_api_key
+            else None,
+        )
 
     rng = random.Random(SEED)
 

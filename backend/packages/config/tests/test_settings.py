@@ -152,3 +152,25 @@ def test_settings_rejects_non_positive_demo_daily_query_limit():
 def test_settings_rejects_non_positive_demo_per_ip_minute_limit():
     with pytest.raises(ValidationError):
         Settings(**_MINIMUM_VALID, demo_per_ip_minute_limit=0)
+
+
+def test_settings_qdrant_mode_local_defaults():
+    settings = Settings(
+        _env_file=None,
+        qdrant_mode="local",
+        llm_provider="ollama",
+        embedding_provider="local",
+    )
+    assert settings.qdrant_mode == "local"
+    assert settings.qdrant_local_path == "./local_qdrant_db"
+    assert settings.qdrant_url is None
+
+
+def test_settings_qdrant_mode_cloud_requires_url():
+    with pytest.raises(ValidationError, match="qdrant_url"):
+        Settings(
+            _env_file=None,
+            qdrant_mode="cloud",
+            llm_provider="ollama",
+            embedding_provider="local",
+        )

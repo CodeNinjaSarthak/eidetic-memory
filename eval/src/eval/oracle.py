@@ -85,3 +85,40 @@ class OracleSpeakerRouter:
         if speakers:
             return RoutingDecision(mode="speaker", speakers=speakers)
         return RoutingDecision(mode="global", speakers=[])
+
+
+SPEAKER_SOURCES = ("gold", "predicted", "wrong", "random")
+
+
+def resolve_speakers(
+    source: str,
+    question: str,
+    question_id: str,
+    gold_speakers: list[str],
+    turn_speaker_map: dict[str, str],
+    seed: int = 0,
+) -> list[str]:
+    """Choose which speakers condition hard/soft/oracle retrieval.
+
+    gold:      gold-evidence speakers (LEAKS gold; upper bound only).
+    predicted: query-only SpeakerRouter (no gold; the practical setting).
+    wrong:     speakers NOT in the gold set (causal negative control).
+    random:    random speakers, same count as gold (control).
+    """
+    import random
+
+    from retrieval.speaker_router import route_speaker_query
+
+    if source not in SPEAKER_SOURCES:
+        raise ValueError(f"speaker_source must be one of {SPEAKER_SOURCES}, got {source!r}")
+    all_spk = list(dict.fromkeys(turn_speaker_map.values()))
+    if source == "gold":
+        return list(gold_speakers)
+    if source == "predicted":
+        decision = route_speaker_query(question, all_spk)
+        return list(decision.speakers) if decision.mode == "speaker" else []
+    if source == "wrong":
+        return [s for s in all_spk if s not in set(gold_speakers)]
+    rng = random.Random(f"{seed}:{question_id}")
+    k = max(1, min(len(gold_speakers), len(all_spk)))
+    return rng.sample(all_spk, k) if all_spk else []

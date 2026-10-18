@@ -49,7 +49,9 @@ load_dotenv(env_path)
 def check_env() -> None:
     """Verify all required environment variables are set."""
     settings = Settings()
-    required = ["QDRANT_URL"]
+    required = []
+    if settings.qdrant_mode == "cloud":
+        required.append("QDRANT_URL")
     if settings.embedding_provider == "azure":
         required.extend(["AZURE_OPENAI_API_KEY", "AZURE_OPENAI_ENDPOINT"])
     elif settings.embedding_provider == "openai":
@@ -123,10 +125,13 @@ def main() -> None:
     print(f"Loaded {len(dataset)} conversations from {data_path.name}")
 
     # Connect to Qdrant
-    qdrant = QdrantClient(
-        url=os.environ["QDRANT_URL"],
-        api_key=os.environ.get("QDRANT_API_KEY"),
-    )
+    if settings.qdrant_mode == "local":
+        qdrant = QdrantClient(path=settings.qdrant_local_path)
+    else:
+        qdrant = QdrantClient(
+            url=settings.qdrant_url,
+            api_key=settings.qdrant_api_key.get_secret_value() if settings.qdrant_api_key else None,
+        )
 
     # Create collection if not exists
     collections = [c.name for c in qdrant.get_collections().collections]
@@ -284,6 +289,7 @@ def main() -> None:
     print(f"Total ingested: {total_ingested}")
     print(f"Total skipped:  {total_skipped}")
     print(f"Collection:     {COLLECTION_NAME}")
+    qdrant.close()
 
 
 if __name__ == "__main__":

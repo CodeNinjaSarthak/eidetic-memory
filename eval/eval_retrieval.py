@@ -57,7 +57,9 @@ load_dotenv(env_path)
 def check_env() -> None:
     """Verify all required environment variables are set."""
     settings = Settings()
-    required = ["QDRANT_URL"]
+    required = []
+    if settings.qdrant_mode == "cloud":
+        required.append("QDRANT_URL")
     if settings.embedding_provider == "azure":
         required.extend(["AZURE_OPENAI_API_KEY", "AZURE_OPENAI_ENDPOINT"])
     elif settings.embedding_provider == "openai":
@@ -152,10 +154,13 @@ def main() -> None:
     print(f"Conversations sampled from: {len(conv_ids)}")
 
     # Connect to Qdrant
-    qdrant = QdrantClient(
-        url=os.environ["QDRANT_URL"],
-        api_key=os.environ.get("QDRANT_API_KEY"),
-    )
+    if settings.qdrant_mode == "local":
+        qdrant = QdrantClient(path=settings.qdrant_local_path)
+    else:
+        qdrant = QdrantClient(
+            url=settings.qdrant_url,
+            api_key=settings.qdrant_api_key.get_secret_value() if settings.qdrant_api_key else None,
+        )
 
     # Evaluate
     results: list[dict] = []

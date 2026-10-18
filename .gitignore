@@ -60,3 +60,4 @@ eval/eval_qa_accuracy_cat1_order_exp.py
 RESULTS.md
 # Evaluation results
 eval/results/
+local_qdrant_db/

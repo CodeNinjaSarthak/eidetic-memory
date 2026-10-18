@@ -25,6 +25,10 @@ class ExperimentConfig:
     bm25_weight: float = 0.5
     temporal_weight: float = 0.0
     speaker_weight: float = 0.0
+    # Where hard/soft/oracle speakers come from: gold|predicted|wrong|random.
+    # "gold" leaks gold evidence speakers and is an UPPER BOUND, not a practical method.
+    speaker_source: str = "gold"
+    speaker_seed: int = 0
 
     use_reranker: bool = False
     reranker_model_name: str | None = None

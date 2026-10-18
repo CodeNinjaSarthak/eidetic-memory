@@ -52,7 +52,9 @@ from llm.embeddings import AbstractEmbeddingService, get_embedding_service  # no
 def check_env() -> None:
     """Verify required environment variables based on configuration."""
     settings = Settings()
-    required = ["QDRANT_URL"]
+    required = []
+    if settings.qdrant_mode == "cloud":
+        required.append("QDRANT_URL")
     if settings.llm_provider == "azure":
         required.extend(["AZURE_OPENAI_API_KEY", "AZURE_OPENAI_ENDPOINT", "AZURE_OPENAI_DEPLOYMENT"])
     if settings.embedding_provider == "azure":
@@ -223,10 +225,13 @@ async def main() -> None:
     embedding_service = get_embedding_service(settings)
 
     # Wire clients
-    qdrant = QdrantClient(
-        url=os.environ["QDRANT_URL"],
-        api_key=os.environ.get("QDRANT_API_KEY"),
-    )
+    if settings.qdrant_mode == "local":
+        qdrant = QdrantClient(path=settings.qdrant_local_path)
+    else:
+        qdrant = QdrantClient(
+            url=settings.qdrant_url,
+            api_key=settings.qdrant_api_key.get_secret_value() if settings.qdrant_api_key else None,
+        )
     if settings.llm_provider == "azure":
         azure_async = AsyncAzureOpenAI(
             api_key=os.environ["AZURE_OPENAI_API_KEY"],

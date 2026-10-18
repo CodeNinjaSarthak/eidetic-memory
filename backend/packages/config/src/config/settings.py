@@ -49,8 +49,10 @@ class Settings(BaseSettings):
     openai_model: str = "gpt-4.1"
 
     # Qdrant
-    qdrant_url: str
+    qdrant_mode: Literal["cloud", "local"] = "cloud"
+    qdrant_url: str | None = None
     qdrant_api_key: SecretStr | None = None
+    qdrant_local_path: str = "./local_qdrant_db"
     qdrant_collection_name: str = "eidetic_memories"
 
     # Embedding model
@@ -82,7 +84,10 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _validate_provider_credentials(self) -> "Settings":
-        """Ensure the selected LLM provider has required credentials."""
+        """Ensure the selected LLM provider and vector store have required credentials."""
+        if self.qdrant_mode == "cloud" and not self.qdrant_url:
+            raise ValueError("qdrant_url is required when qdrant_mode is 'cloud'")
+
         if self.llm_provider == "claude" and not self.anthropic_api_key:
             raise ValueError(
                 "anthropic_api_key is required when llm_provider is 'claude'"

@@ -273,7 +273,9 @@ def check_env() -> None:
     from config.settings import Settings
 
     settings = Settings()
-    required = ["QDRANT_URL"]
+    required = []
+    if settings.qdrant_mode == "cloud":
+        required.append("QDRANT_URL")
     if settings.llm_provider == "azure":
         required.extend(["AZURE_OPENAI_API_KEY", "AZURE_OPENAI_ENDPOINT", "AZURE_OPENAI_DEPLOYMENT"])
     elif settings.llm_provider == "openai":
@@ -320,10 +322,6 @@ def build_mem0_config(
     from config.settings import Settings
 
     settings = Settings()
-
-    qdrant_url = os.environ["QDRANT_URL"]
-    if not re.search(r":\d+$", qdrant_url.split("://", 1)[-1]):
-        qdrant_url = f"{qdrant_url}:6333"
 
     if settings.llm_provider == "azure":
         chat_deployment = os.environ["AZURE_OPENAI_DEPLOYMENT"]
@@ -392,17 +390,29 @@ def build_mem0_config(
         }
         dim = settings.embedding_dimension
 
+    if settings.qdrant_mode == "local":
+        vector_store_cfg = {
+            "collection_name": collection_name,
+            "path": settings.qdrant_local_path,
+            "embedding_model_dims": dim,
+        }
+    else:
+        qdrant_url = os.environ.get("QDRANT_URL", "")
+        if qdrant_url and not re.search(r":\d+$", qdrant_url.split("://", 1)[-1]):
+            qdrant_url = f"{qdrant_url}:6333"
+        vector_store_cfg = {
+            "collection_name": collection_name,
+            "url": qdrant_url,
+            "api_key": os.environ.get("QDRANT_API_KEY"),
+            "embedding_model_dims": dim,
+        }
+
     config: dict = {
         "llm": llm_cfg,
         "embedder": embedder_cfg,
         "vector_store": {
             "provider": "qdrant",
-            "config": {
-                "collection_name": collection_name,
-                "url": qdrant_url,
-                "api_key": os.environ.get("QDRANT_API_KEY"),
-                "embedding_model_dims": dim,
-            },
+            "config": vector_store_cfg,
         },
     }
     if history_db_path is not None:

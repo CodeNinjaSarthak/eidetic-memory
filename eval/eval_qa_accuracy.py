@@ -175,7 +175,10 @@ async def _local_rerank(query: str, facts: list, top_k: int) -> list:
 
 def check_env() -> None:
     """Verify all required environment variables are set."""
-    required = list(_ALWAYS_REQUIRED)
+    settings = Settings()
+    required = [v for v in _ALWAYS_REQUIRED if v != "QDRANT_URL"]
+    if settings.qdrant_mode == "cloud":
+        required.append("QDRANT_URL")
     if not os.environ.get("OPENAI_API_KEY"):
         required.append("EVAL_LLM_JUDGE_MODEL")
     missing = [v for v in required if not os.environ.get(v)]

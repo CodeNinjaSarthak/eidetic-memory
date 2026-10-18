@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import json
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -13,7 +14,7 @@ from .aggregation import aggregate_results
 from .config import ExperimentConfig
 from .metrics import evaluate_retrieval_query, extract_gold_evidence
 from .models import AggregatedEvaluationResult, RetrievalEvaluationResult
-from .oracle import oracle_speakers_from_evidence
+from .oracle import oracle_speakers_from_evidence, resolve_speakers
 
 if TYPE_CHECKING:
     from retrieval.retriever import MemoryRetriever
@@ -56,18 +57,19 @@ class ExperimentRunner:
             user_id = f"locomo_eval_{sample_id.replace('-', '_')}"
 
         mode = self.config.retrieval_mode
+        cond_speakers = resolve_speakers(
+            self.config.speaker_source, question, q_id, gold_speakers, turn_map,
+            self.config.speaker_seed,
+        )
         if mode == "hard":
-            ret_config = self.config.to_retrieval_config(
-                hard_speakers=gold_speakers,
-            )
+            ret_config = self.config.to_retrieval_config(hard_speakers=cond_speakers)
+            if not cond_speakers:
+                # No predicted speaker: fall back to unrestricted retrieval.
+                ret_config = dataclasses.replace(ret_config, mode="flat")
         elif mode == "soft":
-            ret_config = self.config.to_retrieval_config(
-                soft_speakers=gold_speakers,
-            )
+            ret_config = self.config.to_retrieval_config(soft_speakers=cond_speakers)
         elif mode == "oracle":
-            ret_config = self.config.to_retrieval_config(
-                oracle_speakers=gold_speakers,
-            )
+            ret_config = self.config.to_retrieval_config(oracle_speakers=cond_speakers)
         else:
             ret_config = self.config.to_retrieval_config()
 

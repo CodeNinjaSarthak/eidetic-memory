@@ -104,6 +104,19 @@ def build_parser() -> argparse.ArgumentParser:
         help="Weight for temporal decay scoring (default: 0.0).",
     )
     parser.add_argument(
+        "--speaker-source",
+        type=str,
+        choices=["gold", "predicted", "wrong", "random"],
+        default="gold",
+        help="Speaker source for hard/soft/oracle: gold (leaks; upper bound), predicted (query-only router), wrong/random (controls).",
+    )
+    parser.add_argument(
+        "--speaker-seed",
+        type=int,
+        default=0,
+        help="Seed for --speaker-source random (default: 0).",
+    )
+    parser.add_argument(
         "--speaker-weight",
         type=float,
         default=0.0,
@@ -173,6 +186,8 @@ def parse_args_to_config(args_list: list[str] | None = None) -> tuple[Experiment
         bm25_weight=args.bm25_weight,
         temporal_weight=args.temporal_weight,
         speaker_weight=args.speaker_weight,
+        speaker_source=args.speaker_source,
+        speaker_seed=args.speaker_seed,
         use_reranker=(args.reranker.lower() == "on"),
         reranker_model_name=args.reranker_model,
     )
