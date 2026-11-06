@@ -33,6 +33,9 @@ class ExperimentConfig:
     use_reranker: bool = False
     reranker_model_name: str | None = None
 
+    mixed_alpha: float = 0.7
+    mixed_strategy: str = "standard"
+
     dataset: str = "locomo"
     split: str = "test"
 
@@ -43,6 +46,7 @@ class ExperimentConfig:
         oracle_speakers: list[str] | None = None,
         hard_speakers: list[str] | None = None,
         soft_speakers: list[str] | None = None,
+        allowed_turn_ids: set[str] | None = None,
     ) -> RetrievalConfig:
         """Convert ExperimentConfig into a unified RetrievalConfig.
 
@@ -52,6 +56,7 @@ class ExperimentConfig:
             oracle_speakers: List of gold evidence speaker names for oracle mode.
             hard_speakers: List of hard speaker constraints.
             soft_speakers: List of target speakers for soft relevance weighting.
+            allowed_turn_ids: Set of allowed turn IDs for pool-size-matched control.
 
         Returns:
             RetrievalConfig instance.
@@ -74,6 +79,9 @@ class ExperimentConfig:
             oracle_speakers=oracle_speakers,
             hard_speakers=hard_speakers,
             soft_speakers=soft_speakers,
+            mixed_alpha=self.mixed_alpha,
+            mixed_strategy=self.mixed_strategy,
+            allowed_turn_ids=allowed_turn_ids,
         )
 
     def to_dict(self) -> dict[str, Any]:

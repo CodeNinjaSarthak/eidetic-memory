@@ -12,7 +12,7 @@ if TYPE_CHECKING:
     from retrieval.reranker import AbstractReranker
     from retrieval.speaker_router import RoutingDecision
 
-RetrievalMode = Literal["flat", "hard", "soft", "adaptive", "oracle"]
+RetrievalMode = Literal["flat", "hard", "soft", "adaptive", "oracle", "adaptive_mixed", "recency"]
 
 
 @dataclass
@@ -43,12 +43,21 @@ class RetrievalConfig:
     hard_speakers: list[str] | None = None
     soft_speakers: list[str] | None = None
 
+    # Mixed routing parameters (fixed candidate budget across speaker & flat branches)
+    mixed_alpha: float = 0.7
+    mixed_strategy: str = "standard"  # "standard" | "cat5_hedged"
+    # Pool-matched turn restriction (control for candidate pool size independent of speaker)
+    allowed_turn_ids: set[str] | None = None
+
     def __post_init__(self) -> None:
-        valid_modes = {"flat", "hard", "soft", "adaptive", "oracle"}
+        valid_modes = {"flat", "hard", "soft", "adaptive", "oracle", "adaptive_mixed", "recency"}
         if self.mode not in valid_modes:
             raise ValueError(
                 f"Invalid retrieval mode '{self.mode}'. Must be one of {valid_modes}"
             )
+
+        if not (0.0 <= self.mixed_alpha <= 1.0):
+            raise ValueError(f"mixed_alpha must be in [0.0, 1.0], got {self.mixed_alpha}")
 
         if (
             self.semantic_weight < 0

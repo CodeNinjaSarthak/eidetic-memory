@@ -87,7 +87,64 @@ class OracleSpeakerRouter:
         return RoutingDecision(mode="global", speakers=[])
 
 
-SPEAKER_SOURCES = ("gold", "predicted", "wrong", "random")
+SPEAKER_SOURCES = ("gold", "predicted", "wrong", "random", "pool_matched", "pool_matched_gold")
+
+
+def resolve_pool_matched_turns(
+    question_id: str,
+    gold_speakers: list[str],
+    turn_speaker_map: dict[str, str],
+    seed: int = 0,
+) -> set[str]:
+    """Select a random subset of turns from the whole conversation whose size equals the gold speaker's turn count.
+
+    Seeded deterministically by question_id and seed, independent of speaker identity.
+    """
+    import random
+
+    gold_set = set(gold_speakers)
+    gold_turn_count = sum(1 for spk in turn_speaker_map.values() if spk in gold_set)
+    all_turns = sorted(turn_speaker_map.keys())
+    if not all_turns:
+        return set()
+    k = max(1, min(len(all_turns), gold_turn_count if gold_turn_count > 0 else len(all_turns) // 2))
+    rng = random.Random(f"{seed}:{question_id}")
+    return set(rng.sample(all_turns, k))
+
+
+def resolve_pool_matched_gold_turns(
+    question_id: str,
+    gold_evidence_ids: Iterable[str],
+    gold_speakers: list[str],
+    turn_speaker_map: dict[str, str],
+    seed: int = 0,
+) -> set[str]:
+    """Select gold evidence turns plus random other turns from the conversation until pool size equals the gold speaker's turn count.
+
+    Seeded deterministically by question_id and seed.
+    """
+    import random
+
+    gold_set = set(gold_speakers)
+    gold_turn_count = sum(1 for spk in turn_speaker_map.values() if spk in gold_set)
+    all_turns = sorted(turn_speaker_map.keys())
+    if not all_turns:
+        return set()
+
+    ev_turns = set(_parse_dia_ids(gold_evidence_ids)) & set(turn_speaker_map.keys())
+    k = max(
+        len(ev_turns),
+        min(
+            len(all_turns),
+            gold_turn_count if gold_turn_count > 0 else len(all_turns) // 2,
+        ),
+    )
+
+    other_turns = sorted(set(all_turns) - ev_turns)
+    needed = max(0, k - len(ev_turns))
+    rng = random.Random(f"{seed}:{question_id}")
+    sampled_other = rng.sample(other_turns, min(needed, len(other_turns))) if needed > 0 else []
+    return ev_turns | set(sampled_other)
 
 
 def resolve_speakers(
@@ -100,10 +157,12 @@ def resolve_speakers(
 ) -> list[str]:
     """Choose which speakers condition hard/soft/oracle retrieval.
 
-    gold:      gold-evidence speakers (LEAKS gold; upper bound only).
-    predicted: query-only SpeakerRouter (no gold; the practical setting).
-    wrong:     speakers NOT in the gold set (causal negative control).
-    random:    random speakers, same count as gold (control).
+    gold:              gold-evidence speakers (LEAKS gold; upper bound only).
+    predicted:         query-only SpeakerRouter (no gold; the practical setting).
+    wrong:             speakers NOT in the gold set (causal negative control).
+    random:            random speakers, same count as gold (control).
+    pool_matched:      random subset of turns matching pool size; speaker list empty.
+    pool_matched_gold: gold evidence turns + random turns matching pool size; speaker list empty.
     """
     import random
 
@@ -111,6 +170,8 @@ def resolve_speakers(
 
     if source not in SPEAKER_SOURCES:
         raise ValueError(f"speaker_source must be one of {SPEAKER_SOURCES}, got {source!r}")
+    if source in ("pool_matched", "pool_matched_gold"):
+        return []
     all_spk = list(dict.fromkeys(turn_speaker_map.values()))
     if source == "gold":
         return list(gold_speakers)

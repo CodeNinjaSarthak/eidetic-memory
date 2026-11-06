@@ -113,6 +113,15 @@ def embed_texts(embedding_service: AbstractEmbeddingService, texts: list[str]) -
 
 # ── Main ─────────────────────────────────────────────────────
 def main() -> None:
+    import argparse
+    parser = argparse.ArgumentParser(description="Ingest LoCoMo dataset into Qdrant.")
+    parser.add_argument("--collection", default=os.getenv("QDRANT_COLLECTION_NAME", COLLECTION_NAME), help="Qdrant collection name")
+    parser.add_argument("--prefix-speaker", action="store_true", help="Prefix content with speaker name ('Speaker: text')")
+    args = parser.parse_args()
+
+    collection_name = args.collection
+    prefix_speaker = args.prefix_speaker
+
     check_env()
     settings = Settings()
     embedding_service = get_embedding_service(settings)
@@ -123,6 +132,7 @@ def main() -> None:
     with open(data_path) as f:
         dataset: list[dict] = json.load(f)
     print(f"Loaded {len(dataset)} conversations from {data_path.name}")
+    print(f"Target collection: {collection_name} (prefix_speaker={prefix_speaker})")
 
     # Connect to Qdrant
     if settings.qdrant_mode == "local":
@@ -135,9 +145,9 @@ def main() -> None:
 
     # Create collection if not exists
     collections = [c.name for c in qdrant.get_collections().collections]
-    if COLLECTION_NAME not in collections:
+    if collection_name not in collections:
         qdrant.create_collection(
-            collection_name=COLLECTION_NAME,
+            collection_name=collection_name,
             vectors_config=VectorParams(
                 size=embedding_dimension,
                 distance=Distance.COSINE,
@@ -146,38 +156,38 @@ def main() -> None:
         # Create payload indexes for efficient filtering
         for field in ("user_id", "speaker", "session_id", "sample_id", "dia_id", "metadata.speaker"):
             qdrant.create_payload_index(
-                collection_name=COLLECTION_NAME,
+                collection_name=collection_name,
                 field_name=field,
                 field_schema=PayloadSchemaType.KEYWORD,
             )
         qdrant.create_payload_index(
-            collection_name=COLLECTION_NAME,
+            collection_name=collection_name,
             field_name="content",
             field_schema=PayloadSchemaType.TEXT,
         )
-        print(f"Created collection '{COLLECTION_NAME}' with dimension {embedding_dimension}")
+        print(f"Created collection '{collection_name}' with dimension {embedding_dimension}")
     else:
-        info = qdrant.get_collection(COLLECTION_NAME)
+        info = qdrant.get_collection(collection_name)
         existing_dim = getattr(info.config.params.vectors, "size", None)
         if existing_dim is not None and existing_dim != embedding_dimension:
             raise ValueError(
-                f"Qdrant collection '{COLLECTION_NAME}' has vector dimension {existing_dim}, "
+                f"Qdrant collection '{collection_name}' has vector dimension {existing_dim}, "
                 f"but configured embedding dimension is {embedding_dimension}. "
                 f"The collection must be recreated/re-ingested for the new embedding model rather than mixing vector spaces."
             )
         # Ensure indexes exist even on existing collection
         for field in ("user_id", "speaker", "session_id", "sample_id", "dia_id", "metadata.speaker"):
             qdrant.create_payload_index(
-                collection_name=COLLECTION_NAME,
+                collection_name=collection_name,
                 field_name=field,
                 field_schema=PayloadSchemaType.KEYWORD,
             )
         qdrant.create_payload_index(
-            collection_name=COLLECTION_NAME,
+            collection_name=collection_name,
             field_name="content",
             field_schema=PayloadSchemaType.TEXT,
         )
-        print(f"Collection '{COLLECTION_NAME}' already exists (dimension={existing_dim})")
+        print(f"Collection '{collection_name}' already exists (dimension={existing_dim})")
 
     total_ingested = 0
     total_skipped = 0
@@ -194,7 +204,7 @@ def main() -> None:
         existing = set()
         try:
             retrieved = qdrant.retrieve(
-                collection_name=COLLECTION_NAME,
+                collection_name=collection_name,
                 ids=point_ids,
                 with_payload=False,
                 with_vectors=False,
@@ -224,7 +234,10 @@ def main() -> None:
             batch = new_turns[batch_start : batch_start + BATCH_SIZE]
             batch_ids = [pid for pid, _ in batch]
             batch_turns = [turn for _, turn in batch]
-            batch_texts = [turn["text"] for turn in batch_turns]
+            if prefix_speaker:
+                batch_texts = [f"{turn['speaker']}: {turn['text']}" for turn in batch_turns]
+            else:
+                batch_texts = [turn["text"] for turn in batch_turns]
 
             vectors: list[list[float]] | None = None
             for attempt in range(3):
@@ -254,11 +267,12 @@ def main() -> None:
                     except ValueError:
                         source_timestamp = session_datetime
 
+                content_val = f"{turn['speaker']}: {turn['text']}" if prefix_speaker else turn["text"]
                 payload = {
                     "id": pid,
                     "user_id": user_id,
                     "session_id": turn["session_id"],
-                    "content": turn["text"],
+                    "content": content_val,
                     "source_message_ids": [turn["dia_id"]],
                     "metadata": {
                         "speaker": turn["speaker"],
@@ -274,7 +288,7 @@ def main() -> None:
                 points.append(PointStruct(id=pid, vector=vec, payload=payload))
 
             try:
-                qdrant.upsert(collection_name=COLLECTION_NAME, points=points)
+                qdrant.upsert(collection_name=collection_name, points=points)
                 ingested_this_conv += len(points)
                 time.sleep(1)  # avoid overwhelming the connection
             except Exception as e:
@@ -288,7 +302,7 @@ def main() -> None:
     print("\n── Summary ────────────────────────────────────────")
     print(f"Total ingested: {total_ingested}")
     print(f"Total skipped:  {total_skipped}")
-    print(f"Collection:     {COLLECTION_NAME}")
+    print(f"Collection:     {collection_name}")
     qdrant.close()
 
 

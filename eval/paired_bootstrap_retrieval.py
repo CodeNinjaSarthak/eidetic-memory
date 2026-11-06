@@ -37,10 +37,33 @@ def main() -> None:
     ap.add_argument("--metric", default="recall_at_10")
     ap.add_argument("--n", type=int, default=10000)
     ap.add_argument("--seed", type=int, default=42)
+    ap.add_argument("--cross-speaker", action="store_true", help="Filter to cross-speaker queries only (n=86)")
+    ap.add_argument("--subset-ids", type=str, default=None, help="Path to JSON file with question_ids to filter to")
     args = ap.parse_args()
     a, b = load(args.a, args.metric), load(args.b, args.metric)
     ids = sorted(set(a) & set(b))
-    print(f"{args.metric}: B({args.b}) - A({args.a}); paired n={len(ids)}")
+
+    if args.cross_speaker:
+        cs_path = Path("eval/results/v3_analysis/cross_speaker_ids.json")
+        if cs_path.exists():
+            cs_ids = set(json.loads(cs_path.read_text()))
+        else:
+            # Fallback inline resolution
+            from eval.locomo_loader import extract_qa_entries, load_locomo_dataset
+            from eval.metrics import extract_gold_evidence
+            dataset = load_locomo_dataset()
+            cs_ids = set()
+            for q in extract_qa_entries(dataset):
+                ev = extract_gold_evidence(q)
+                if ev and len(set(q.get("turn_speaker_map", {}).get(e) for e in ev if q.get("turn_speaker_map", {}).get(e))) > 1:
+                    cs_ids.add(q["question_id"])
+        ids = [i for i in ids if i in cs_ids]
+    elif args.subset_ids:
+        sub_ids = set(json.loads(Path(args.subset_ids).read_text()))
+        ids = [i for i in ids if i in sub_ids]
+
+    filter_desc = " [CROSS-SPEAKER]" if args.cross_speaker else (" [SUBSET]" if args.subset_ids else "")
+    print(f"{args.metric}: B({args.b}) - A({args.a}){filter_desc}; paired n={len(ids)}")
     rng = random.Random(args.seed)
     groups = {"ALL": ids}
     for i in ids:

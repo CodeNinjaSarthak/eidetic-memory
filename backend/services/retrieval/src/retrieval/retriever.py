@@ -1,6 +1,6 @@
 from dataclasses import dataclass
 import asyncio
-from datetime import datetime
+from datetime import UTC, datetime
 import logging
 import time
 from typing import Literal
@@ -20,7 +20,11 @@ from retrieval.speaker_router import (
     RoutingDecision,
     route_speaker_query,
 )
-from retrieval.temporal import compute_session_temporal_score
+from retrieval.temporal import (
+    compute_session_temporal_score,
+    normalize_datetime,
+    parse_datetime_str,
+)
 from storage.base import AbstractMemoryStore
 from storage.models import MemoryFact, MemorySearchResult
 
@@ -486,6 +490,7 @@ class MemoryRetriever:
         available_speakers: list[str] | None = None,
         is_adaptive: bool = False,
         override_routing_decision: RoutingDecision | None = None,
+        allowed_turn_ids: set[str] | None = None,
     ) -> tuple[
         list[MemoryFact],
         RoutingDecision | None,
@@ -525,14 +530,22 @@ class MemoryRetriever:
         )
 
         effective_semantic_k = (
-            semantic_k
-            if semantic_k is not None
-            else (effective_candidate_k if (use_reranker or evaluation_k) else top_k)
+            0
+            if (semantic_weight == 0 and bm25_weight > 0)
+            else (
+                semantic_k
+                if semantic_k is not None
+                else (effective_candidate_k if (use_reranker or evaluation_k) else top_k)
+            )
         )
         effective_bm25_k = (
-            bm25_k
-            if bm25_k is not None
-            else (effective_candidate_k if (use_reranker or evaluation_k) else top_k)
+            0
+            if (bm25_weight == 0 and semantic_weight > 0)
+            else (
+                bm25_k
+                if bm25_k is not None
+                else (effective_candidate_k if (use_reranker or evaluation_k) else top_k)
+            )
         )
 
         spk_filter = hard_speakers or speaker
@@ -594,6 +607,16 @@ class MemoryRetriever:
                 all_bm25_results = await self.retrieve_bm25_scored(
                     query=query, user_id=user_id, top_k=effective_bm25_k, speaker=spk_filter
                 )
+
+        if allowed_turn_ids is not None:
+            all_semantic_results = [
+                r for r in all_semantic_results
+                if bool(set(r.fact.source_message_ids or []) & allowed_turn_ids)
+            ]
+            all_bm25_results = [
+                r for r in all_bm25_results
+                if bool(set(r.fact.source_message_ids or []) & allowed_turn_ids)
+            ]
 
         all_fused = self._fuse_candidates(
             query=query,
@@ -775,12 +798,13 @@ class MemoryRetriever:
                     reference_time=config.reference_time,
                     use_reranker=use_reranker,
                     reranker=reranker,
+                    allowed_turn_ids=config.allowed_turn_ids,
                     is_adaptive=False,
                 )
             )
         elif config.mode == "hard":
             hard_spks = config.hard_speakers if config.hard_speakers is not None else ([config.speaker] if config.speaker is not None else None)
-            if not hard_spks:
+            if not hard_spks and config.allowed_turn_ids is None:
                 raise ValueError("speaker or hard_speakers must be specified in config for 'hard' retrieval mode")
             res_memories, decision, cand_count, pre_scores, r_scores, r_cand_count, sem_scores, b25_scores = (
                 await self._retrieve_pipeline(
@@ -802,6 +826,7 @@ class MemoryRetriever:
                     reference_time=config.reference_time,
                     use_reranker=use_reranker,
                     reranker=reranker,
+                    allowed_turn_ids=config.allowed_turn_ids,
                     is_adaptive=False,
                 )
             )
@@ -827,6 +852,7 @@ class MemoryRetriever:
                     reference_time=config.reference_time,
                     use_reranker=use_reranker,
                     reranker=reranker,
+                    allowed_turn_ids=config.allowed_turn_ids,
                     is_adaptive=False,
                 )
             )
@@ -851,6 +877,7 @@ class MemoryRetriever:
                     reference_time=config.reference_time,
                     use_reranker=use_reranker,
                     reranker=reranker,
+                    allowed_turn_ids=config.allowed_turn_ids,
                     is_adaptive=True,
                 )
             )
@@ -880,9 +907,225 @@ class MemoryRetriever:
                     reference_time=config.reference_time,
                     use_reranker=use_reranker,
                     reranker=reranker,
+                    allowed_turn_ids=config.allowed_turn_ids,
                     override_routing_decision=oracle_decision,
                 )
             )
+        elif config.mode == "adaptive_mixed":
+            available_speakers = await self._store.list_speakers(user_id=user_id)
+            routing_decision = route_speaker_query(query, available_speakers)
+
+            if routing_decision.mode != "speaker" or not routing_decision.speakers:
+                # No speaker name identified: fall back to flat (or soft if soft_speakers provided)
+                soft_spks = config.soft_speakers or ([config.target_speaker] if config.target_speaker is not None else None)
+                res_memories, decision, cand_count, pre_scores, r_scores, r_cand_count, sem_scores, b25_scores = (
+                    await self._retrieve_pipeline(
+                        query=query,
+                        user_id=user_id,
+                        top_k=top_k,
+                        semantic_k=config.semantic_k,
+                        bm25_k=config.bm25_k,
+                        candidate_k=candidate_k,
+                        evaluation_k=evaluation_k,
+                        speaker=None,
+                        hard_speakers=None,
+                        semantic_weight=config.semantic_weight,
+                        bm25_weight=config.bm25_weight,
+                        temporal_weight=config.temporal_weight,
+                        speaker_weight=config.speaker_weight,
+                        target_speaker=soft_spks,
+                        soft_speakers=soft_spks,
+                        reference_time=config.reference_time,
+                        use_reranker=use_reranker,
+                        reranker=reranker,
+                        allowed_turn_ids=config.allowed_turn_ids,
+                        override_routing_decision=routing_decision,
+                        is_adaptive=False,
+                    )
+                )
+            else:
+                # Speaker identified: allocate candidate budget and top_k by alpha
+                alpha = config.mixed_alpha if config.mixed_alpha is not None else 0.7
+                if config.mixed_strategy == "cat5_hedged":
+                    # Query-only heuristic for adversarial attribution markers (no gold labels used)
+                    import re
+                    if re.search(r"\b(why|how come|claim|realize|plans?|think|thought|suppose|believe)\b", query, re.I):
+                        alpha = min(alpha, 0.5)
+
+                effective_cand_k = (
+                    candidate_k
+                    if candidate_k is not None
+                    else max(top_k, config.semantic_k or 0, config.bm25_k or 0)
+                )
+                effective_eval_k = (
+                    evaluation_k
+                    if evaluation_k is not None
+                    else max(effective_cand_k, top_k)
+                )
+                base_sem_k = (
+                    config.semantic_k
+                    if config.semantic_k is not None
+                    else (effective_cand_k if (use_reranker or evaluation_k) else top_k)
+                )
+                base_bm25_k = (
+                    config.bm25_k
+                    if config.bm25_k is not None
+                    else (effective_cand_k if (use_reranker or evaluation_k) else top_k)
+                )
+
+                spk_sem_k = round(alpha * base_sem_k)
+                flat_sem_k = base_sem_k - spk_sem_k
+                spk_bm25_k = round(alpha * base_bm25_k)
+                flat_bm25_k = base_bm25_k - spk_bm25_k
+
+                k_spk = max(1, round(alpha * top_k)) if top_k > 1 and alpha > 0 else 0
+                k_flat = top_k - k_spk
+
+                # Candidate budget splits
+                cand_k_spk = round(alpha * effective_cand_k) if candidate_k is not None else None
+                cand_k_flat = (effective_cand_k - cand_k_spk) if (candidate_k is not None and cand_k_spk is not None) else None
+
+                eval_k_spk = round(alpha * effective_eval_k) if evaluation_k is not None else None
+                eval_k_flat = (effective_eval_k - eval_k_spk) if (evaluation_k is not None and eval_k_spk is not None) else None
+
+                # 1. Speaker-filtered branch (budget: spk_sem_k, spk_bm25_k)
+                spk_mems, _, spk_cc, _, _, _, spk_sem_sc, spk_b25_sc = await self._retrieve_pipeline(
+                    query=query,
+                    user_id=user_id,
+                    top_k=top_k,
+                    semantic_k=spk_sem_k,
+                    bm25_k=spk_bm25_k,
+                    candidate_k=candidate_k,
+                    evaluation_k=evaluation_k,
+                    speaker=routing_decision.speakers,
+                    hard_speakers=routing_decision.speakers,
+                    semantic_weight=config.semantic_weight,
+                    bm25_weight=config.bm25_weight,
+                    temporal_weight=config.temporal_weight,
+                    speaker_weight=config.speaker_weight,
+                    target_speaker=None,
+                    soft_speakers=None,
+                    reference_time=config.reference_time,
+                    use_reranker=False,
+                    reranker=reranker,
+                    allowed_turn_ids=config.allowed_turn_ids,
+                    is_adaptive=False,
+                )
+
+                # 2. Flat branch (budget: flat_sem_k, flat_bm25_k)
+                flat_mems, _, flat_cc, _, _, _, flat_sem_sc, flat_b25_sc = await self._retrieve_pipeline(
+                    query=query,
+                    user_id=user_id,
+                    top_k=top_k,
+                    semantic_k=flat_sem_k,
+                    bm25_k=flat_bm25_k,
+                    candidate_k=candidate_k,
+                    evaluation_k=evaluation_k,
+                    speaker=None,
+                    hard_speakers=None,
+                    semantic_weight=config.semantic_weight,
+                    bm25_weight=config.bm25_weight,
+                    temporal_weight=config.temporal_weight,
+                    speaker_weight=config.speaker_weight,
+                    target_speaker=None,
+                    soft_speakers=None,
+                    reference_time=config.reference_time,
+                    use_reranker=False,
+                    reranker=reranker,
+                    allowed_turn_ids=config.allowed_turn_ids,
+                    is_adaptive=False,
+                )
+
+                # Combine top candidates respecting alpha allocation, then deduplicate
+                combined_top: list[MemoryFact] = []
+                seen_ids: set[str] = set()
+
+                for m in spk_mems[:k_spk]:
+                    if m.id not in seen_ids:
+                        seen_ids.add(m.id)
+                        combined_top.append(m)
+
+                for m in flat_mems[:k_flat]:
+                    if m.id not in seen_ids:
+                        seen_ids.add(m.id)
+                        combined_top.append(m)
+
+                # Fill remaining slots up to top_k if either branch had fewer items
+                for m in spk_mems[k_spk:]:
+                    if len(combined_top) >= top_k:
+                        break
+                    if m.id not in seen_ids:
+                        seen_ids.add(m.id)
+                        combined_top.append(m)
+
+                for m in flat_mems[k_flat:]:
+                    if len(combined_top) >= top_k:
+                        break
+                    if m.id not in seen_ids:
+                        seen_ids.add(m.id)
+                        combined_top.append(m)
+
+                # Combine remaining evaluation horizon items
+                combined_all = list(combined_top)
+                for m in spk_mems[k_spk:] + flat_mems[k_flat:]:
+                    if m.id not in seen_ids:
+                        seen_ids.add(m.id)
+                        combined_all.append(m)
+
+                decision = routing_decision
+                cand_count = len(seen_ids)
+                pre_scores = None
+                r_scores = None
+                r_cand_count = 0
+                sem_scores = {**(flat_sem_sc or {}), **(spk_sem_sc or {})}
+                b25_scores = {**(flat_b25_sc or {}), **(spk_b25_sc or {})}
+
+                if use_reranker:
+                    active_reranker = reranker or self._reranker
+                    if active_reranker is None:
+                        active_reranker = CrossEncoderReranker(model_name=DEFAULT_RERANKER_MODEL)
+                    candidate_facts = combined_all[:effective_cand_k]
+                    scored_pairs = await active_reranker.rerank_scored(
+                        query=query, candidates=candidate_facts, top_k=effective_eval_k
+                    )
+                    res_memories = [fact for fact, _ in scored_pairs]
+                    r_scores = {fact.id: sc for fact, sc in scored_pairs}
+                    r_cand_count = len(candidate_facts)
+                else:
+                    res_memories = combined_all[:effective_eval_k]
+        elif config.mode == "recency":
+            all_facts = await self._store.list(user_id=user_id)
+            if config.allowed_turn_ids is not None:
+                all_facts = [
+                    f
+                    for f in all_facts
+                    if bool(set(f.source_message_ids or []) & config.allowed_turn_ids)
+                ]
+
+            def _get_recency_key(f: MemoryFact):
+                raw_ts = (
+                    f.metadata.get("source_timestamp")
+                    or f.metadata.get("session_datetime")
+                )
+                dt = parse_datetime_str(raw_ts) if raw_ts else None
+                if dt is None:
+                    if isinstance(f.created_at, datetime):
+                        dt = normalize_datetime(f.created_at)
+                    else:
+                        dt = datetime.min.replace(tzinfo=UTC)
+                dia_id = f.metadata.get("dia_id") or (f.source_message_ids[0] if f.source_message_ids else "")
+                return (dt, dia_id, f.id)
+
+            sorted_facts = sorted(all_facts, key=_get_recency_key, reverse=True)
+            effective_k = evaluation_k or candidate_k or top_k
+            res_memories = sorted_facts[:effective_k]
+            decision = None
+            cand_count = len(all_facts)
+            pre_scores = None
+            r_scores = None
+            r_cand_count = 0
+            sem_scores = None
+            b25_scores = None
         else:
             raise ValueError(f"Unsupported retrieval mode: {config.mode}")
 

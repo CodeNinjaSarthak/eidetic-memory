@@ -19,24 +19,35 @@ env_path = _repo_root / ".env.development"
 if env_path.exists():
     load_dotenv(env_path)
 
+_script_dir = str(Path(__file__).resolve().parent)
+while _script_dir in sys.path:
+    sys.path.remove(_script_dir)
+
 _paths_to_add = [
-    str(_repo_root / "eval" / "src"),
     str(_repo_root / "backend" / "packages" / "config" / "src"),
+    str(_repo_root / "eval" / "src"),
     str(_repo_root / "backend" / "services" / "storage" / "src"),
     str(_repo_root / "backend" / "services" / "llm" / "src"),
     str(_repo_root / "backend" / "services" / "retrieval" / "src"),
     str(_repo_root / "backend" / "services" / "memory" / "src"),
 ]
-for p in _paths_to_add:
-    if p not in sys.path:
-        sys.path.insert(0, p)
+for p in reversed(_paths_to_add):
+    if p in sys.path:
+        sys.path.remove(p)
+    sys.path.insert(0, p)
+
 
 from config.settings import Settings
 from eval.config import ExperimentConfig
 from eval.locomo_loader import extract_qa_entries, load_locomo_dataset
 from eval.metrics import extract_gold_evidence
 from eval.models import AggregatedQAEvaluationResult, QAEvaluationResult
-from eval.oracle import oracle_speakers_from_evidence, resolve_speakers
+from eval.oracle import (
+    oracle_speakers_from_evidence,
+    resolve_pool_matched_gold_turns,
+    resolve_pool_matched_turns,
+    resolve_speakers,
+)
 from eval.qa_aggregation import aggregate_qa_results
 from eval.qa_generator import DEFAULT_MODEL, generate_qa_answer
 from eval.qa_metrics import calculate_adversarial_metrics, exact_match_score, token_f1_score
@@ -60,22 +71,77 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--speaker-source",
         type=str,
-        choices=["gold", "predicted", "wrong", "random"],
+        choices=["gold", "predicted", "wrong", "random", "pool_matched", "pool_matched_gold"],
         default="gold",
-        help="Speaker source for hard/soft/oracle: gold (leaks; upper bound), predicted (query-only router), wrong/random (controls).",
+        help="Speaker source for hard/soft/oracle: gold (leaks; upper bound), predicted (query-only router), wrong/random (controls), pool_matched/pool_matched_gold (pool size controls).",
     )
     parser.add_argument(
         "--mode",
         type=str,
-        choices=["flat", "hard", "soft", "adaptive", "oracle"],
+        choices=["flat", "hard", "soft", "adaptive", "oracle", "adaptive_mixed", "recency"],
         default="flat",
         help="Retrieval mode strategy (default: flat).",
+    )
+    parser.add_argument(
+        "--speaker-weight",
+        type=float,
+        default=0.1,
+        help="Weight for speaker scoring in soft retrieval mode (default: 0.1).",
+    )
+    parser.add_argument(
+        "--stratified-sample",
+        type=int,
+        default=None,
+        help="Deterministic stratified subsample count across categories (e.g. 500).",
+    )
+    parser.add_argument(
+        "--sample-seed",
+        type=int,
+        default=42,
+        help="Random seed for stratified sampling (default: 42).",
     )
     parser.add_argument(
         "--top-k",
         type=int,
         default=10,
         help="Final top-K memories to use for QA generation (default: 10).",
+    )
+    parser.add_argument(
+        "--semantic-k",
+        type=int,
+        default=100,
+        help="Semantic vector search depth budget K (default: 100).",
+    )
+    parser.add_argument(
+        "--bm25-k",
+        type=int,
+        default=100,
+        help="BM25 lexical search depth budget K (default: 100).",
+    )
+    parser.add_argument(
+        "--candidate-k",
+        type=int,
+        default=100,
+        help="Fused candidate pool budget K prior to reranking (default: 100).",
+    )
+    parser.add_argument(
+        "--evaluation-k",
+        type=int,
+        default=100,
+        help="Evaluation horizon depth K for metric calculation (default: 100).",
+    )
+    parser.add_argument(
+        "--mixed-alpha",
+        type=float,
+        default=0.7,
+        help="Fraction of candidate budget and top-K allocated to speaker ranking in adaptive_mixed mode (default: 0.7).",
+    )
+    parser.add_argument(
+        "--mixed-strategy",
+        type=str,
+        choices=["standard", "cat5_hedged"],
+        default="standard",
+        help="Strategy variant for adaptive_mixed mode (default: standard).",
     )
     parser.add_argument(
         "--limit",
@@ -166,7 +232,18 @@ async def evaluate_single_qa_entry(
     cond_speakers = resolve_speakers(
         config.speaker_source, question, q_id, gold_speakers, turn_map, config.speaker_seed
     )
-    if mode == "hard":
+    allowed_turns: set[str] | None = None
+    if config.speaker_source == "pool_matched":
+        allowed_turns = resolve_pool_matched_turns(
+            q_id, gold_speakers, turn_map, config.speaker_seed
+        )
+        ret_config = config.to_retrieval_config(allowed_turn_ids=allowed_turns)
+    elif config.speaker_source == "pool_matched_gold":
+        allowed_turns = resolve_pool_matched_gold_turns(
+            q_id, gold_evidence, gold_speakers, turn_map, config.speaker_seed
+        )
+        ret_config = config.to_retrieval_config(allowed_turn_ids=allowed_turns)
+    elif mode == "hard":
         ret_config = config.to_retrieval_config(hard_speakers=cond_speakers)
         if not cond_speakers:
             ret_config = dataclasses.replace(ret_config, mode="flat")
@@ -245,11 +322,49 @@ async def main_async(args_list: list[str] | None = None) -> int:
         retrieval_mode=args.mode,
         top_k=args.top_k,
         speaker_source=args.speaker_source,
+        speaker_weight=args.speaker_weight,
+        semantic_k=args.semantic_k,
+        bm25_k=args.bm25_k,
+        candidate_k=args.candidate_k,
+        evaluation_k=args.evaluation_k,
+        mixed_alpha=args.mixed_alpha,
+        mixed_strategy=args.mixed_strategy,
     )
 
     print(f"Loading LoCoMo dataset from {args.dataset_path or 'default location'}...")
     dataset = load_locomo_dataset(args.dataset_path)
     qa_entries = extract_qa_entries(dataset, include_adversarial=True)
+
+    if args.stratified_sample is not None and args.stratified_sample > 0:
+        import random
+
+        by_cat: dict[int, list[dict]] = {}
+        for entry in qa_entries:
+            by_cat.setdefault(entry.get("category", 1), []).append(entry)
+
+        target = min(args.stratified_sample, len(qa_entries))
+        sampled = []
+        rng = random.Random(args.sample_seed)
+        for cat in sorted(by_cat.keys()):
+            cat_list = by_cat[cat]
+            k = round(len(cat_list) * target / len(qa_entries))
+            shuffled = list(cat_list)
+            rng.shuffle(shuffled)
+            sampled.extend(shuffled[:k])
+
+        # Adjust for rounding difference to match exactly target
+        if len(sampled) < target:
+            existing_ids = {e["question_id"] for e in sampled}
+            rem = [e for e in qa_entries if e["question_id"] not in existing_ids]
+            sampled.extend(rem[: target - len(sampled)])
+        elif len(sampled) > target:
+            sampled = sampled[:target]
+
+        qa_entries = sampled
+        print(
+            f"Applied --stratified-sample {args.stratified_sample} (seed={args.sample_seed}); "
+            f"evaluating {len(qa_entries)} questions across categories {list(by_cat.keys())}."
+        )
 
     if args.limit is not None and args.limit > 0:
         qa_entries = qa_entries[: args.limit]

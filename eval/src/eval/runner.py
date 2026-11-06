@@ -14,7 +14,13 @@ from .aggregation import aggregate_results
 from .config import ExperimentConfig
 from .metrics import evaluate_retrieval_query, extract_gold_evidence
 from .models import AggregatedEvaluationResult, RetrievalEvaluationResult
-from .oracle import oracle_speakers_from_evidence, resolve_speakers
+from .oracle import (
+    oracle_speakers_from_evidence,
+    resolve_pool_matched_gold_turns,
+    resolve_pool_matched_turns,
+    resolve_speakers,
+)
+from retrieval.speaker_router import RoutingDecision
 
 if TYPE_CHECKING:
     from retrieval.retriever import MemoryRetriever
@@ -61,7 +67,19 @@ class ExperimentRunner:
             self.config.speaker_source, question, q_id, gold_speakers, turn_map,
             self.config.speaker_seed,
         )
-        if mode == "hard":
+
+        allowed_turns: set[str] | None = None
+        if self.config.speaker_source == "pool_matched":
+            allowed_turns = resolve_pool_matched_turns(
+                q_id, gold_speakers, turn_map, self.config.speaker_seed
+            )
+            ret_config = self.config.to_retrieval_config(allowed_turn_ids=allowed_turns)
+        elif self.config.speaker_source == "pool_matched_gold":
+            allowed_turns = resolve_pool_matched_gold_turns(
+                q_id, gold_evidence, gold_speakers, turn_map, self.config.speaker_seed
+            )
+            ret_config = self.config.to_retrieval_config(allowed_turn_ids=allowed_turns)
+        elif mode == "hard":
             ret_config = self.config.to_retrieval_config(hard_speakers=cond_speakers)
             if not cond_speakers:
                 # No predicted speaker: fall back to unrestricted retrieval.
@@ -78,6 +96,13 @@ class ExperimentRunner:
             user_id=user_id,
             config=ret_config,
         )
+
+        if ret_result.routing_decision is None:
+            if self.config.speaker_source == "predicted":
+                ret_result.routing_decision = RoutingDecision(
+                    mode="speaker" if cond_speakers else "global",
+                    speakers=cond_speakers,
+                )
 
         configured_budgets = {
             "top_k": self.config.top_k,

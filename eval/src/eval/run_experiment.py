@@ -16,17 +16,23 @@ env_path = _repo_root / ".env.development"
 if env_path.exists():
     load_dotenv(env_path)
 
+_script_dir = str(Path(__file__).resolve().parent)
+while _script_dir in sys.path:
+    sys.path.remove(_script_dir)
+
 _paths_to_add = [
-    str(_repo_root / "eval" / "src"),
     str(_repo_root / "backend" / "packages" / "config" / "src"),
+    str(_repo_root / "eval" / "src"),
     str(_repo_root / "backend" / "services" / "storage" / "src"),
     str(_repo_root / "backend" / "services" / "llm" / "src"),
     str(_repo_root / "backend" / "services" / "retrieval" / "src"),
     str(_repo_root / "backend" / "services" / "memory" / "src"),
 ]
-for p in _paths_to_add:
-    if p not in sys.path:
-        sys.path.insert(0, p)
+for p in reversed(_paths_to_add):
+    if p in sys.path:
+        sys.path.remove(p)
+    sys.path.insert(0, p)
+
 
 from config.settings import Settings
 from eval.config import ExperimentConfig
@@ -51,7 +57,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--mode",
         type=str,
-        choices=["flat", "hard", "soft", "adaptive", "oracle"],
+        choices=["flat", "hard", "soft", "adaptive", "oracle", "adaptive_mixed", "recency"],
         default="flat",
         help="Retrieval mode strategy (default: flat).",
     )
@@ -106,21 +112,34 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--speaker-source",
         type=str,
-        choices=["gold", "predicted", "wrong", "random"],
+        choices=["gold", "predicted", "wrong", "random", "pool_matched", "pool_matched_gold"],
         default="gold",
-        help="Speaker source for hard/soft/oracle: gold (leaks; upper bound), predicted (query-only router), wrong/random (controls).",
+        help="Speaker source for hard/soft/oracle: gold (leaks; upper bound), predicted (query-only router), wrong/random (controls), pool_matched/pool_matched_gold (pool size controls).",
     )
     parser.add_argument(
         "--speaker-seed",
         type=int,
         default=0,
-        help="Seed for --speaker-source random (default: 0).",
+        help="Seed for --speaker-source random/pool_matched (default: 0).",
     )
     parser.add_argument(
         "--speaker-weight",
         type=float,
         default=0.0,
         help="Weight for soft speaker relevance scoring (default: 0.0).",
+    )
+    parser.add_argument(
+        "--mixed-alpha",
+        type=float,
+        default=0.7,
+        help="Fraction of candidate budget and top-K allocated to speaker ranking in adaptive_mixed mode (default: 0.7).",
+    )
+    parser.add_argument(
+        "--mixed-strategy",
+        type=str,
+        choices=["standard", "cat5_hedged"],
+        default="standard",
+        help="Strategy variant for adaptive_mixed mode (default: standard).",
     )
     parser.add_argument(
         "--reranker",
@@ -188,6 +207,8 @@ def parse_args_to_config(args_list: list[str] | None = None) -> tuple[Experiment
         speaker_weight=args.speaker_weight,
         speaker_source=args.speaker_source,
         speaker_seed=args.speaker_seed,
+        mixed_alpha=args.mixed_alpha,
+        mixed_strategy=args.mixed_strategy,
         use_reranker=(args.reranker.lower() == "on"),
         reranker_model_name=args.reranker_model,
     )
@@ -286,6 +307,8 @@ def main() -> None:
         exit_code = asyncio.run(main_async())
         sys.exit(exit_code)
     except Exception as exc:
+        import traceback
+        traceback.print_exc()
         print(f"ERROR: Experiment run failed: {exc}", file=sys.stderr)
         sys.exit(1)
 
