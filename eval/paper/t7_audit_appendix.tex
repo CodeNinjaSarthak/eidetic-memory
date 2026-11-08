@@ -1,0 +1,44 @@
+\begin{table*}[t]
+\centering
+\small
+\caption{\textbf{Appendix: Evidence Audit and Retrieval Performance on Human Consensus Subsets} (v4). Manual evaluation of $n=100$ stratified samples across 4 classes (\texttt{CORRECT}, \texttt{WRONG}, \texttt{AMBIGUOUS}, \texttt{MULTI-HOP}) yields $34.00\%$ raw agreement ($\kappa=0.0494$, slight agreement) and $59.00\%$ binary agreement ($\kappa=0.1564$). Due to slight inter-annotator agreement, consensus subset Hit@10 figures are indicative only with wide bootstrap CIs (10,000 resamples, seed 42). Shaded rows denote non-deployable upper bounds.}
+\label{tab:audit_appendix}
+\begin{tabular}{l c l ccc c}
+\toprule
+\textbf{Audit Subset} & \textbf{$n$} & \textbf{Retrieval Strategy} & \textbf{Hit@10 Mean} & \textbf{95\% CI} & \textbf{$\Delta$ vs Flat [95\% CI]} & \textbf{$p$-value} \\
+\midrule
+\multicolumn{7}{l}{\textbf{Consensus: Both Annotators CORRECT} ($n=21$)} \\
+\addlinespace[2pt]
+  & & Flat Baseline & 71.43\% & \scriptsize{[52.38, 90.48]} & \scriptsize{---} & --- \\
+  & & Soft Router ($w=0.2$) & 80.95\% & \scriptsize{[61.90, 95.24]} & \scriptsize{+9.52 [+0.00, +23.81]} & 0.2492 \\
+  & & Speaker-Prefixed Flat & 85.71\% & \scriptsize{[71.43, 100.00]} & \scriptsize{+14.29 [+0.00, +28.57]} & 0.0854 \\
+  & & Hard Router (Predicted) & 80.95\% & \scriptsize{[61.90, 95.24]} & \scriptsize{+9.52 [-9.52, +28.57]} & 0.4422 \\
+\rowcolor{gray!15}   & & Hard Router (Gold) [upper bound (uses gold)] & 85.71\% & \scriptsize{[71.43, 100.00]} & \scriptsize{+14.29 [+0.00, +28.57]} & 0.0854 \\
+\addlinespace[4pt]
+\multicolumn{7}{l}{\textbf{Union: Either Annotator CORRECT} ($n=62$)} \\
+\addlinespace[2pt]
+  & & Flat Baseline & 64.52\% & \scriptsize{[53.23, 75.81]} & \scriptsize{---} & --- \\
+  & & Soft Router ($w=0.2$) & 70.97\% & \scriptsize{[59.68, 82.26]} & \scriptsize{+6.45 [+1.61, +12.90]} & 0.0304 \\
+  & & Speaker-Prefixed Flat & 75.81\% & \scriptsize{[64.52, 85.48]} & \scriptsize{+11.29 [+4.84, +19.35]} & 0.0020 \\
+  & & Hard Router (Predicted) & 75.81\% & \scriptsize{[64.52, 85.48]} & \scriptsize{+11.29 [+1.61, +20.97]} & 0.0330 \\
+\rowcolor{gray!15}   & & Hard Router (Gold) [upper bound (uses gold)] & 77.42\% & \scriptsize{[66.13, 87.10]} & \scriptsize{+12.90 [+4.84, +20.97]} & 0.0002 \\
+\addlinespace[4pt]
+\multicolumn{7}{l}{\textbf{Annotator 1 (Author Key) CORRECT} ($n=40$)} \\
+\addlinespace[2pt]
+  & & Flat Baseline & 70.00\% & \scriptsize{[55.00, 82.50]} & \scriptsize{---} & --- \\
+  & & Soft Router ($w=0.2$) & 77.50\% & \scriptsize{[65.00, 90.00]} & \scriptsize{+7.50 [+0.00, +17.50]} & 0.0934 \\
+  & & Speaker-Prefixed Flat & 82.50\% & \scriptsize{[70.00, 92.50]} & \scriptsize{+12.50 [+2.50, +22.50]} & 0.0078 \\
+  & & Hard Router (Predicted) & 77.50\% & \scriptsize{[65.00, 90.00]} & \scriptsize{+7.50 [-5.00, +20.00]} & 0.3394 \\
+\rowcolor{gray!15}   & & Hard Router (Gold) [upper bound (uses gold)] & 82.50\% & \scriptsize{[70.00, 92.50]} & \scriptsize{+12.50 [+2.50, +22.50]} & 0.0092 \\
+\addlinespace[4pt]
+\multicolumn{7}{l}{\textbf{All Audited Questions} ($n=99$)} \\
+\addlinespace[2pt]
+  & & Flat Baseline & 53.54\% & \scriptsize{[43.43, 63.64]} & \scriptsize{---} & --- \\
+  & & Soft Router ($w=0.2$) & 61.62\% & \scriptsize{[52.53, 70.71]} & \scriptsize{+8.08 [+3.03, +14.14]} & 0.0006 \\
+  & & Speaker-Prefixed Flat & 66.67\% & \scriptsize{[57.58, 75.76]} & \scriptsize{+13.13 [+7.07, +20.20]} & 0.0000 \\
+  & & Hard Router (Predicted) & 72.73\% & \scriptsize{[63.64, 80.81]} & \scriptsize{+19.19 [+11.11, +28.28]} & 0.0000 \\
+\rowcolor{gray!15}   & & Hard Router (Gold) [upper bound (uses gold)] & 72.73\% & \scriptsize{[63.64, 80.81]} & \scriptsize{+19.19 [+12.12, +27.27]} & 0.0000 \\
+\addlinespace[4pt]
+\bottomrule
+\end{tabular}
+\end{table*}

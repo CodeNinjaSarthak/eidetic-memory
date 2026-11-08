@@ -1,0 +1,23 @@
+\begin{table*}[t]
+\centering
+\small
+\caption{\textbf{Main Retrieval Results on LoCoMo v4} ($100+100$ candidate pool, $n=1{,}982$ usable questions). \textbf{Hit@$K$} indicates Any-Hit retrieval ($\ge 1$ gold turn in top $K$), and \textbf{Coverage@$K$} measures fractional recall of all gold evidence turns. Cat1--4 direct metrics are unweighted question-level aggregates across all $1{,}536$ non-adversarial questions. 95\% paired bootstrap confidence intervals vs.\ \textbf{flat} computed over 10,000 resamples (seed 42). Conversation win counts ($x/10$) report the fraction of the 10 dialogue clusters won against flat. Gold-speaker rows are shaded and explicitly labelled as non-deployable upper bounds.}
+\label{tab:main_results}
+\begin{tabular}{l ccc ccc cc c}
+\toprule
+& \multicolumn{2}{c}{\textbf{Cat 1--4 Non-Adversarial} ($n=1{,}536$)} & \multicolumn{2}{c}{\textbf{Cat 5 Adversarial} ($n=446$)} & \multicolumn{4}{c}{\textbf{Overall Retrieval} ($n=1{,}982$)} & \textbf{Wins} \\
+\cmidrule(lr){2-3} \cmidrule(lr){4-5} \cmidrule(lr){6-9} \cmidrule(lr){10-10}
+\textbf{Retrieval Strategy} & \textbf{Hit@10} & \textbf{$\Delta$ vs Flat [95\% CI]} & \textbf{Hit@10} & \textbf{$\Delta$ vs Flat [95\% CI]} & \textbf{Hit@10} & \textbf{Hit@100} & \textbf{Cov@10} & \textbf{MRR} & \textbf{vs Flat} \\
+\midrule
+Flat Hybrid Baseline & 58.72\% & \scriptsize{---} & 64.80\% & \scriptsize{---} & 60.09\% & 88.29\% & 55.32\% & 37.90\% & --- \\
+Speaker-Prefixed Flat & 71.29\% & \scriptsize{+12.57 [+10.74, +14.45]} & 65.92\% & \scriptsize{+1.12 [-1.79, +4.04]} & 70.08\% & 92.48\% & 64.37\% & 45.28\% & 10/10 \\
+Soft Router ($w=0.1$) & 64.84\% & \scriptsize{+6.12 [+4.95, +7.36]} & 65.70\% & \scriptsize{+0.90 [-1.12, +2.91]} & 65.04\% & 89.71\% & 59.82\% & 41.61\% & 10/10 \\
+Soft Router ($w=0.2$, LOCO-Selected) & 68.68\% & \scriptsize{+9.96 [+8.46, +11.52]} & 65.70\% & \scriptsize{+0.90 [-1.79, +3.59]} & 68.01\% & 90.11\% & 62.44\% & 44.59\% & 10/10 \\
+Mixed Router ($\alpha=0.5$) & 72.27\% & \scriptsize{+13.54 [+11.78, +15.43]} & 65.70\% & \scriptsize{+0.90 [-2.02, +3.81]} & 70.79\% & 91.27\% & 64.61\% & 45.51\% & 10/10 \\
+Speaker-Prefixed + Soft ($w=0.1$) & 72.92\% & \scriptsize{+14.19 [+12.30, +16.08]} & 62.33\% & \scriptsize{-2.47 [-5.83, +0.90]} & 70.53\% & 91.57\% & 64.80\% & 45.45\% & 10/10 \\
+Hard Router (Predicted) & 75.33\% & \scriptsize{+16.60 [+14.52, +18.82]} & 19.73\% & \scriptsize{-45.07 [-50.67, -39.24]} & 62.82\% & 77.19\% & 56.62\% & 43.80\% & 8/10 \\
+\rowcolor{gray!15} Soft Router (Gold) [upper bound (uses gold)] & 65.17\% & \scriptsize{+6.45 [+5.27, +7.75]} & 69.28\% & \scriptsize{+4.48 [+2.69, +6.50]} & 66.09\% & 90.72\% & 60.87\% & 42.69\% & 10/10 \\
+\rowcolor{gray!15} Hard Router (Gold) [upper bound (uses gold)] & 77.54\% & \scriptsize{+18.82 [+16.86, +20.83]} & 75.11\% & \scriptsize{+10.31 [+7.62, +13.23]} & 76.99\% & 95.41\% & 70.99\% & 54.85\% & 10/10 \\
+\bottomrule
+\end{tabular}
+\end{table*}

@@ -1,0 +1,9 @@
+Method,Control Mechanism,Type,Cat1-4 Hit@10 (%),Cat1-4 Diff (pp),Cat1-4 95% CI Lower,Cat1-4 95% CI Upper,Cat5 Hit@10 (%),Cat5 Diff (pp),Cat5 95% CI Lower,Cat5 95% CI Upper,Overall Hit@10 (%),Overall Hit@100 (%),Overall Coverage@10 (%),Overall MRR (%),Conv Wins vs Flat (x/10)
+Flat Hybrid Baseline,Reference Baseline,Control/Baseline,58.72,+0.00,+0.00,+0.00,64.80,+0.00,+0.00,+0.00,60.09,88.29,55.32,37.90,---
+Hard Random Speaker,Random Speaker Identity (seed 0),Control/Baseline,41.08,-17.64,-20.64,-14.58,38.79,-26.01,-31.17,-20.85,40.57,50.86,37.10,28.05,0/10
+Pool-Matched Random,Candidate Pool Size Control (no gold),Control/Baseline,36.78,-21.94,-24.48,-19.40,38.34,-26.46,-31.17,-21.75,37.13,52.67,32.86,24.52,0/10
+Hard Wrong Speaker,Causal Negative Control (wrong speaker),Control/Baseline,2.80,-55.92,-58.27,-53.39,0.67,-64.13,-68.61,-59.64,2.32,4.04,1.27,1.28,0/10
+Recency Baseline,"Temporal Ordering (newest first, no relevance)",Control/Baseline,1.69,-57.03,-59.51,-54.43,1.79,-63.00,-67.71,-58.30,1.72,20.43,1.38,0.96,0/10
+Pool-Matched Gold [upper bound (uses gold)],Pool Size Upper Bound (gold evidence + random),Upper Bound,67.12,+8.40,+7.03,+9.83,74.44,+9.64,+6.95,+12.56,68.77,91.57,63.54,45.68,10/10
+Hard Router (Predicted),Practical Hard Routing,Control/Baseline,75.33,+16.60,+14.52,+18.82,19.73,-45.07,-50.67,-39.24,62.82,77.19,56.62,43.80,8/10
+Hard Router (Gold) [upper bound (uses gold)],Speaker Identity Upper Bound (leaks gold),Upper Bound,77.54,+18.82,+16.86,+20.83,75.11,+10.31,+7.62,+13.23,76.99,95.41,70.99,54.85,10/10

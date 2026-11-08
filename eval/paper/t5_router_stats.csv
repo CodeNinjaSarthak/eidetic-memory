@@ -1,0 +1,8 @@
+Category Subset,Question Count (n),Router Coverage (%),Exact Match (%),Gold Containment (Any %),Gold Containment (All %),Hard Pred Hit@10 (Exact Match %),Hard Pred Hit@10 (Mismatch %),Flat Hit@10 Reference (%)
+Cat 1 (Single-hop),282,98.58,88.65,98.58,90.78,76.40,81.25,43.97
+Cat 2 (Temporal),321,99.69,92.83,97.20,95.33,85.23,30.43,65.42
+Cat 3 (Multi-hop),92,97.83,86.96,97.83,96.74,60.00,33.33,33.70
+Cat 4 (Open-domain),841,98.45,84.66,94.77,94.05,80.62,41.09,63.85
+Cat 5 (Adversarial),446,99.55,23.99,25.11,24.44,76.64,1.77,64.80
+Cat 1--4 Direct (Non-adversarial),1536,98.70,87.24,96.16,93.88,79.63,45.92,58.72
+Overall (All Questions),1982,98.89,73.01,80.17,78.25,79.41,17.94,60.09

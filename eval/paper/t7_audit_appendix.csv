@@ -1,0 +1,21 @@
+Audit Subset,Question Count (n),Method,Type,Hit@10 Mean (%),Hit@10 95% CI Lower,Hit@10 95% CI Upper,Paired Diff vs Flat (pp),Paired 95% CI Lower,Paired 95% CI Upper,Bootstrap p-value
+Consensus: Both Annotators CORRECT,21,Flat Baseline,Practical,71.43,52.38,90.48,+0.00,+0.00,+0.00,---
+Consensus: Both Annotators CORRECT,21,Soft Router ($w=0.2$),Practical,80.95,61.90,95.24,+9.52,+0.00,+23.81,0.2492
+Consensus: Both Annotators CORRECT,21,Speaker-Prefixed Flat,Practical,85.71,71.43,100.00,+14.29,+0.00,+28.57,0.0854
+Consensus: Both Annotators CORRECT,21,Hard Router (Predicted),Practical,80.95,61.90,95.24,+9.52,-9.52,+28.57,0.4422
+Consensus: Both Annotators CORRECT,21,Hard Router (Gold) [upper bound (uses gold)],Upper Bound,85.71,71.43,100.00,+14.29,+0.00,+28.57,0.0854
+Union: Either Annotator CORRECT,62,Flat Baseline,Practical,64.52,53.23,75.81,+0.00,+0.00,+0.00,---
+Union: Either Annotator CORRECT,62,Soft Router ($w=0.2$),Practical,70.97,59.68,82.26,+6.45,+1.61,+12.90,0.0304
+Union: Either Annotator CORRECT,62,Speaker-Prefixed Flat,Practical,75.81,64.52,85.48,+11.29,+4.84,+19.35,0.0020
+Union: Either Annotator CORRECT,62,Hard Router (Predicted),Practical,75.81,64.52,85.48,+11.29,+1.61,+20.97,0.0330
+Union: Either Annotator CORRECT,62,Hard Router (Gold) [upper bound (uses gold)],Upper Bound,77.42,66.13,87.10,+12.90,+4.84,+20.97,0.0002
+Annotator 1 (Author Key) CORRECT,40,Flat Baseline,Practical,70.00,55.00,82.50,+0.00,+0.00,+0.00,---
+Annotator 1 (Author Key) CORRECT,40,Soft Router ($w=0.2$),Practical,77.50,65.00,90.00,+7.50,+0.00,+17.50,0.0934
+Annotator 1 (Author Key) CORRECT,40,Speaker-Prefixed Flat,Practical,82.50,70.00,92.50,+12.50,+2.50,+22.50,0.0078
+Annotator 1 (Author Key) CORRECT,40,Hard Router (Predicted),Practical,77.50,65.00,90.00,+7.50,-5.00,+20.00,0.3394
+Annotator 1 (Author Key) CORRECT,40,Hard Router (Gold) [upper bound (uses gold)],Upper Bound,82.50,70.00,92.50,+12.50,+2.50,+22.50,0.0092
+All Audited Questions,99,Flat Baseline,Practical,53.54,43.43,63.64,+0.00,+0.00,+0.00,---
+All Audited Questions,99,Soft Router ($w=0.2$),Practical,61.62,52.53,70.71,+8.08,+3.03,+14.14,0.0006
+All Audited Questions,99,Speaker-Prefixed Flat,Practical,66.67,57.58,75.76,+13.13,+7.07,+20.20,0.0000
+All Audited Questions,99,Hard Router (Predicted),Practical,72.73,63.64,80.81,+19.19,+11.11,+28.28,0.0000
+All Audited Questions,99,Hard Router (Gold) [upper bound (uses gold)],Upper Bound,72.73,63.64,80.81,+19.19,+12.12,+27.27,0.0000

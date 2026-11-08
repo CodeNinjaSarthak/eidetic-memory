@@ -1,0 +1,21 @@
+\begin{table*}[t]
+\centering
+\small
+\caption{\textbf{Appendix: Evaluation on LoCoMo v3 Small-Pool Setup} ($10+10$ candidate pool, $n=1{,}982$). In the v3 configuration, candidate retrieval budgets were constrained to 10 semantic + 10 BM25 candidates, imposing an artificial depth ceiling at $K \ge 10$. All paired differences vs.\ \textbf{flat} computed with 95\% question-level bootstrap CIs (10,000 resamples, seed 42). Shaded rows denote non-deployable upper bounds.}
+\label{tab:v3_small_pool}
+\begin{tabular}{l ccc cccc c}
+\toprule
+& \multicolumn{2}{c}{\textbf{Cat 1--4} ($n=1{,}536$)} & \multicolumn{2}{c}{\textbf{Cat 5} ($n=446$)} & \multicolumn{3}{c}{\textbf{Overall} ($n=1{,}982$)} & \textbf{Wins} \\
+\cmidrule(lr){2-3} \cmidrule(lr){4-5} \cmidrule(lr){6-8} \cmidrule(lr){9-9}
+\textbf{Retrieval Strategy} & \textbf{Hit@10} & \textbf{$\Delta$ vs Flat} & \textbf{Hit@10} & \textbf{$\Delta$ vs Flat} & \textbf{Hit@5} & \textbf{Hit@10} & \textbf{MRR} & \textbf{vs Flat} \\
+\midrule
+Flat Hybrid Baseline & 57.16\% & \scriptsize{---} & 65.70\% & \scriptsize{---} & 49.65\% & 59.08\% & 35.27\% & --- \\
+Soft Router (Predicted, $w=0.1$) & 60.61\% & \scriptsize{+3.45 [+2.54, +4.43]} & 65.70\% & \scriptsize{+0.00 [-1.57, +1.57]} & 52.37\% & 61.76\% & 38.47\% & 10/10 \\
+Hard Router (Predicted) & 74.22\% & \scriptsize{+17.06 [+14.97, +19.27]} & 19.28\% & \scriptsize{-46.41 [-52.02, -40.58]} & 54.19\% & 61.86\% & 42.12\% & 7/10 \\
+\rowcolor{gray!15} Soft Router (Gold) [upper bound (uses gold)] & 60.68\% & \scriptsize{+3.52 [+2.60, +4.49]} & 67.49\% & \scriptsize{+1.79 [+0.67, +3.14]} & 53.13\% & 62.21\% & 39.42\% & 10/10 \\
+\rowcolor{gray!15} Hard Router (Gold) [upper bound (uses gold)] & 76.95\% & \scriptsize{+19.79 [+17.84, +21.88]} & 74.22\% & \scriptsize{+8.52 [+5.83, +11.21]} & 67.36\% & 76.34\% & 53.06\% & 10/10 \\
+Hard Random Speaker (Control) & 40.82\% & \scriptsize{-16.34 [-19.27, -13.35]} & 37.22\% & \scriptsize{-28.48 [-33.41, -23.54]} & 35.07\% & 40.01\% & 27.47\% & 0/10 \\
+Hard Wrong Speaker (Control) & 2.73\% & \scriptsize{-54.43 [-56.84, -51.89]} & 0.67\% & \scriptsize{-65.02 [-69.51, -60.54]} & 1.77\% & 2.27\% & 1.33\% & 0/10 \\
+\bottomrule
+\end{tabular}
+\end{table*}

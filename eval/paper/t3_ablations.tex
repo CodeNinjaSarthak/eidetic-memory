@@ -1,0 +1,44 @@
+\begin{table*}[t]
+\centering
+\small
+\caption{\textbf{Comprehensive Ablation Analysis on LoCoMo v4} ($n=1{,}982$). Panel A sweeps soft speaker score fusion weight $w \in \{0.0, 0.05, 0.1, 0.2, 0.5\}$. Panel B evaluates candidate interleaving mixing ratio $\alpha$. Panel C examines speaker name prefixing in the memory index. Panel D isolates dense/lexical modalities, temporal decay reranking, and cross-encoder reranking. All paired differences are computed against \textbf{flat} with 95\% question-level bootstrap CIs (10,000 resamples, seed 42).}
+\label{tab:ablations}
+\begin{tabular}{l ccc ccc c}
+\toprule
+& \multicolumn{2}{c}{\textbf{Cat 1--4} ($n=1{,}536$)} & \multicolumn{2}{c}{\textbf{Cat 5} ($n=446$)} & \multicolumn{2}{c}{\textbf{Overall} ($n=1{,}982$)} & \textbf{Wins} \\
+\cmidrule(lr){2-3} \cmidrule(lr){4-5} \cmidrule(lr){6-7} \cmidrule(lr){8-8}
+\textbf{Ablation Configuration} & \textbf{Hit@10} & \textbf{$\Delta$ vs Flat} & \textbf{Hit@10} & \textbf{$\Delta$ vs Flat} & \textbf{Hit@10} & \textbf{MRR} & \textbf{vs Flat} \\
+\midrule
+\multicolumn{8}{l}{\textit{Panel A: Soft Speaker Weight Sweep ($w$)}} \\
+\addlinespace[2pt]
+  $w = 0.0$ (Matches Flat baseline) & 58.72\% & \scriptsize{+0.00 [+0.00, +0.00]} & 64.80\% & \scriptsize{+0.00 [+0.00, +0.00]} & 60.09\% & 37.90\% & 0/10 \\
+  $w = 0.05$ & 61.91\% & \scriptsize{+3.19 [+2.34, +4.10]} & 65.47\% & \scriptsize{+0.67 [-0.45, +1.79]} & 62.71\% & 39.96\% & 10/10 \\
+  $w = 0.10$ (Default soft router) & 64.84\% & \scriptsize{+6.12 [+4.95, +7.36]} & 65.70\% & \scriptsize{+0.90 [-1.12, +2.91]} & 65.04\% & 41.61\% & 10/10 \\
+  $w = 0.20$ (LOCO-Selected optimal weight) & 68.68\% & \scriptsize{+9.96 [+8.46, +11.52]} & 65.70\% & \scriptsize{+0.90 [-1.79, +3.59]} & 68.01\% & 44.59\% & 10/10 \\
+  $w = 0.50$ (Aggressive soft; Cat5 overfit) & 74.48\% & \scriptsize{+15.76 [+13.93, +17.71]} & 55.38\% & \scriptsize{-9.42 [-13.68, -5.16]} & 70.18\% & 46.68\% & 10/10 \\
+\addlinespace[4pt]
+\multicolumn{8}{l}{\textit{Panel B: Adaptive Mixed Alpha Sweep ($\alpha$)}} \\
+\addlinespace[2pt]
+  $\alpha = 0.50$ (50\% routed + 50\% flat; LOCO-Selected) & 72.27\% & \scriptsize{+13.54 [+11.78, +15.43]} & 65.70\% & \scriptsize{+0.90 [-2.02, +3.81]} & 70.79\% & 45.51\% & 10/10 \\
+  $\alpha = 0.70$ (70\% routed + 30\% flat) & 74.48\% & \scriptsize{+15.76 [+13.93, +17.71]} & 61.88\% & \scriptsize{-2.91 [-6.50, +0.67]} & 71.64\% & 45.21\% & 10/10 \\
+  $\alpha = 0.90$ (90\% routed + 10\% flat) & 75.85\% & \scriptsize{+17.12 [+15.17, +19.21]} & 46.19\% & \scriptsize{-18.61 [-23.77, -13.68]} & 69.17\% & 44.60\% & 10/10 \\
+  Pure Adaptive Router (no flat mixing) & 75.26\% & \scriptsize{+16.54 [+14.45, +18.75]} & 19.73\% & \scriptsize{-45.07 [-50.67, -39.24]} & 62.76\% & 43.88\% & 8/10 \\
+\addlinespace[4pt]
+\multicolumn{8}{l}{\textit{Panel C: Text Prefixing Augmentations}} \\
+\addlinespace[2pt]
+  Speaker-Prefixed Text (Flat hybrid) & 71.29\% & \scriptsize{+12.57 [+10.74, +14.45]} & 65.92\% & \scriptsize{+1.12 [-1.79, +4.04]} & 70.08\% & 45.28\% & 10/10 \\
+  Speaker-Prefixed Text + Soft Router ($w=0.1$) & 72.92\% & \scriptsize{+14.19 [+12.30, +16.08]} & 62.33\% & \scriptsize{-2.47 [-5.83, +0.90]} & 70.53\% & 45.45\% & 10/10 \\
+\addlinespace[4pt]
+\multicolumn{8}{l}{\textit{Panel D: Modality, Temporal & Cross-Encoder Reranker}} \\
+\addlinespace[2pt]
+  BM25 Lexical Only (dense weight = 0.0) & 54.23\% & \scriptsize{-4.49 [-6.25, -2.80]} & 61.66\% & \scriptsize{-3.14 [-6.28, +0.22]} & 55.90\% & 35.80\% & 2/10 \\
+  Dense Semantic Only (BM25 weight = 0.0) & 45.12\% & \scriptsize{-13.61 [-15.89, -11.39]} & 52.47\% & \scriptsize{-12.33 [-16.14, -8.52]} & 46.77\% & 25.96\% & 0/10 \\
+  Flat Hybrid Reference (0.5 BM25 + 0.5 Dense) & 58.72\% & \scriptsize{---} & 64.80\% & \scriptsize{---} & 60.09\% & 37.90\% & --- \\
+  Flat + Temporal Decay ($w_{\text{temp}}=0.1$) & 59.51\% & \scriptsize{+0.78 [+0.39, +1.24]} & 65.70\% & \scriptsize{+0.90 [+0.22, +1.79]} & 60.90\% & 38.45\% & 6/10 \\
+  Soft ($w=0.1$) + Temporal Decay & 65.69\% & \scriptsize{+6.97 [+5.73, +8.27]} & 66.37\% & \scriptsize{+1.57 [-0.45, +3.59]} & 65.84\% & 42.28\% & 10/10 \\
+  Flat + Cross-Encoder Reranker & 51.69\% & \scriptsize{-7.03 [-9.05, -5.01]} & 63.23\% & \scriptsize{-1.57 [-4.93, +2.02]} & 54.29\% & 38.06\% & 1/10 \\
+  Soft ($w=0.1$) + Cross-Encoder Reranker & 52.02\% & \scriptsize{-6.71 [-8.72, -4.69]} & 63.90\% & \scriptsize{-0.90 [-4.48, +2.69]} & 54.69\% & 38.28\% & 1/10 \\
+\addlinespace[4pt]
+\bottomrule
+\end{tabular}
+\end{table*}
