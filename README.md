@@ -216,3 +216,16 @@ make run     # start API with hot reload
 ## License
 
 [Apache License 2.0](LICENSE)
+
+
+---
+
+## 📄 Reproducing Paper Tables & Figures
+
+All camera-ready tables (`t1`–`t7`) and figures (`fig1`–`fig5`) can be regenerated from the evaluation outputs using:
+
+```bash
+uv run python eval/paper/make_all.py
+```
+
+See [eval/paper/README.md](eval/paper/README.md) for the full list of generated deliverables and source files.

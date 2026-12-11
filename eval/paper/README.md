@@ -18,6 +18,7 @@ python eval/paper/make_all.py
 
 ```text
 eval/paper/
+├── make_fig1.py                         # Figure 1 generation script (retrieval pipeline conditions)
 ├── make_all.py                          # Master standalone offline generator script
 ├── README.md                            # Documentation and data source mapping (this file)
 │
@@ -29,6 +30,7 @@ eval/paper/
 ├── t6_v3_small_pool.tex / .csv          # Table 6: Appendix v3 Small-Pool Results (10+10 pool)
 ├── t7_audit_appendix.tex / .csv         # Table 7: Appendix Human Evidence Audit & Consensus Retrieval
 │
+├── fig1_conditions.pdf / .png           # Figure 1: Where speaker information enters retrieval pipeline
 ├── fig2_scatter_cat14_vs_cat5.pdf       # Figure 2: Cat 1-4 Gain vs Cat 5 Change (Vector PDF)
 ├── fig3_controls_barchart.pdf           # Figure 3: Controls Bar Chart (Vector PDF)
 ├── fig4_speaker_weight_sweep.pdf        # Figure 4: Soft Weight Sweep Two-Panel Plot (Vector PDF)
@@ -51,6 +53,7 @@ eval/paper/
 | **Table 5 (`t5_router_stats`)** | Speaker router prediction accuracy, exact match, gold containment (Any/All), and downstream Hit@10 partition across all categories. | `eval/results/v4/hard_pred.jsonl`<br>`eval/results/v4/flat.jsonl`<br>`eval/src/eval/locomo_loader.py`<br>`eval/src/eval/oracle.py` |
 | **Table 6 (`t6_v3_small_pool`)** | Appendix results on v3 setup ($10+10$ constrained candidate pool, depth ceiling $K \ge 10$). | `eval/results/v3/flat.jsonl`<br>`eval/results/v3/soft_pred.jsonl`<br>`eval/results/v3/hard_pred.jsonl`<br>`eval/results/v3/soft_gold.jsonl`<br>`eval/results/v3/hard_gold.jsonl`<br>`eval/results/v3/hard_random.jsonl`<br>`eval/results/v3/hard_wrong.jsonl` |
 | **Table 7 (`t7_audit_appendix`)** | Human evidence audit on $n=100$ stratified sample: 2-annotator agreement metrics ($\kappa$) and retrieval Hit@10 on consensus subsets ($n=21$ both, $n=62$ either, $n=40$ author, $n=99$ full). | `eval/results/annotation/annotation_key.csv`<br>`eval/results/annotation/annotation_sheet_annotator2.xlsx`<br>`eval/analyze_agreement.py`<br>`eval/results/v4/flat.jsonl`<br>`eval/results/v4/soft_pred_w0.2.jsonl`<br>`eval/results/v4/flat_prefixed.jsonl`<br>`eval/results/v4/hard_pred.jsonl`<br>`eval/results/v4/hard_gold.jsonl` |
+| **Figure 1 (`fig1_conditions`)** | Architectural schematic showing where speaker conditioning enters the retrieval pipeline (A: indexed text prefixing, B: soft score fusion, C: hard candidate pool filtering, D: mixed interleaving, E: gold override upper bound). | `eval/paper/make_fig1.py` |
 | **Figure 2 (`fig2_scatter_cat14_vs_cat5`)** | Scatter plot of Cat 1--4 Hit@10 gain ($x$) vs. Cat 5 Hit@10 change ($y$) with 95% paired bootstrap CI whiskers, zero lines, and labeled quadrants. | `eval/results/v4/*.jsonl` |
 | **Figure 3 (`fig3_controls_barchart`)** | Grouped bar chart comparing Cat 1--4 Hit@10 vs. Cat 5 Hit@10 across candidate pool size and speaker identity controls. | `eval/results/v4/flat.jsonl`<br>`eval/results/v4/hard_random.jsonl`<br>`eval/results/v4/pool_matched.jsonl`<br>`eval/results/v4/hard_wrong.jsonl`<br>`eval/results/v4/recency.jsonl`<br>`eval/results/v4/pool_matched_gold.jsonl`<br>`eval/results/v4/hard_pred.jsonl`<br>`eval/results/v4/hard_gold.jsonl` |
 | **Figure 4 (`fig4_speaker_weight_sweep`)** | Two-panel vertically stacked sweep of speaker weight $w \in \{0.0, 0.05, 0.1, 0.2, 0.5\}$ showing Cat 1--4 gain and Cat 5 drop with LOCO boundary ($-1$\,pp). | `eval/results/v4/soft_pred_w0.0.jsonl`<br>`eval/results/v4/soft_pred_w0.05.jsonl`<br>`eval/results/v4/soft_pred.jsonl`<br>`eval/results/v4/soft_pred_w0.2.jsonl`<br>`eval/results/v4/soft_pred_w0.5.jsonl` |

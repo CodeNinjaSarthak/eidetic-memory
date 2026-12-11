@@ -231,6 +231,7 @@ class PaperDeliverablesGenerator:
             "adaptive": V4_DIR / "adaptive.jsonl",
             "soft_pred_prefixed": V4_DIR / "soft_pred_prefixed.jsonl",
             "soft_pred_w0.2_prefixed": V4_DIR / "soft_pred_w0.2_prefixed.jsonl",
+            "hard_pred_prefixed": V4_DIR / "hard_pred_prefixed.jsonl",
             "hard_pred": V4_DIR / "hard_pred.jsonl",
             "hard_gold": V4_DIR / "hard_gold.jsonl",
             "soft_gold": V4_DIR / "soft_gold.jsonl",
@@ -588,6 +589,8 @@ class PaperDeliverablesGenerator:
             ("Panel C: Text Prefixing Augmentations", [
                 ("flat_prefixed", "Speaker-Prefixed Text (Flat hybrid)"),
                 ("soft_pred_prefixed", "Speaker-Prefixed Text + Soft Router ($w=0.1$)"),
+                ("soft_pred_w0.2_prefixed", "Speaker-Prefixed Text + Soft Router ($w=0.2$)"),
+                ("hard_pred_prefixed", "Speaker-Prefixed Text + Hard Predicted Router"),
             ]),
             ("Panel D: Modality, Temporal & Cross-Encoder Reranker", [
                 ("bm25_only", "BM25 Lexical Only (dense weight = 0.0)"),
@@ -1155,28 +1158,45 @@ class PaperDeliverablesGenerator:
         flat_c5 = [flat[q]["hit10"] for q in qids_cat5]
 
         points = [
-            ("soft_pred_w0.05", "soft (0.05)", OKABE_ITO["sky_blue"], "o", (0, 6)),
-            ("soft_pred_w0.1", "soft (0.1)", OKABE_ITO["blue"], "o", (0, 6)),
-            ("soft_pred_w0.2", "soft (0.2) [LOCO]", OKABE_ITO["blue"], "s", (-10, 8)),
-            ("soft_pred_w0.5", "soft (0.5)", OKABE_ITO["vermillion"], "o", (-15, -12)),
-            ("adaptive_mixed_a0.5", "mixed (0.5)", OKABE_ITO["bluish_green"], "D", (-20, 8)),
-            ("adaptive_mixed_a0.7", "mixed (0.7)", OKABE_ITO["bluish_green"], "D", (6, -6)),
-            ("adaptive_mixed_a0.9", "mixed (0.9)", OKABE_ITO["bluish_green"], "D", (6, -8)),
-            ("flat_prefixed", "prefixed", OKABE_ITO["orange"], "^", (6, -8)),
-            ("soft_pred_prefixed", "prefixed+soft", OKABE_ITO["reddish_purple"], "v", (-25, -12)),
-            ("hard_pred", "hard_pred", OKABE_ITO["vermillion"], "X", (6, -6)),
-            ("hard_gold", "hard_gold (Upper Bound)", OKABE_ITO["grey"], "*", (-45, 8)),
+            ("soft_pred_w0.05", "S.05", OKABE_ITO["sky_blue"], "o", (-14, 6)),
+            ("soft_pred_w0.1", "S.1", OKABE_ITO["blue"], "o", (-6, -13)),
+            ("soft_pred_w0.2", "S.2", OKABE_ITO["blue"], "s", (-10, 8)),
+            ("soft_pred_w0.5", "S.5", OKABE_ITO["vermillion"], "o", (-16, -6)),
+            ("adaptive_mixed_a0.5", "M.5", OKABE_ITO["bluish_green"], "D", (6, 8)),
+            ("adaptive_mixed_a0.7", "M.7", OKABE_ITO["bluish_green"], "D", (7, -3)),
+            ("adaptive_mixed_a0.9", "M.9", OKABE_ITO["bluish_green"], "D", (-18, -10)),
+            ("flat_prefixed", "P", OKABE_ITO["orange"], "^", (-12, 8)),
+            ("soft_pred_prefixed", "P+S", OKABE_ITO["reddish_purple"], "v", (-18, -11)),
+            ("hard_pred", "H", OKABE_ITO["vermillion"], "X", (7, -4)),
+            ("hard_gold", "H*", OKABE_ITO["grey"], "*", (-16, 5)),
         ]
+        inset_labels = {"S.2", "P", "P+S", "M.5", "M.7"}
 
-        fig, ax = plt.subplots(figsize=(3.4, 3.0), dpi=300)
+        fig, ax = plt.subplots(figsize=(3.5, 4.0), dpi=300)
 
         # Zero lines
         ax.axvline(0, color=OKABE_ITO["grey"], linestyle="--", linewidth=0.7, zorder=1)
         ax.axhline(0, color=OKABE_ITO["grey"], linestyle="--", linewidth=0.7, zorder=1)
 
-        # Quadrant labels
-        ax.text(18, 11, "Win-Win", fontsize=7, color=OKABE_ITO["bluish_green"], alpha=0.7, weight="bold", ha="right")
-        ax.text(18, -48, "Cat 5 Trade-off", fontsize=7, color=OKABE_ITO["vermillion"], alpha=0.7, weight="bold", ha="right")
+        # Quadrant labels moved safely to corners
+        ax.text(0.04, 0.95, "Win-Win", transform=ax.transAxes, fontsize=7.5, color=OKABE_ITO["bluish_green"], alpha=0.8, weight="bold", ha="left", va="top")
+        ax.text(0.04, 0.04, "Cat 5 Trade-off", transform=ax.transAxes, fontsize=7.5, color=OKABE_ITO["vermillion"], alpha=0.8, weight="bold", ha="left", va="bottom")
+
+        # Zoomed inset in the lower-left empty space
+        axins = ax.inset_axes([0.08, 0.14, 0.48, 0.34])
+        axins.axhline(0, color=OKABE_ITO["grey"], linestyle="--", linewidth=0.6, zorder=1)
+        axins.grid(True, linestyle=":", alpha=0.4, zorder=0)
+
+        def _plot_point(target_ax, x, y, xerr, yerr, marker, color, msize):
+            _, caplines, barlinecols = target_ax.errorbar(
+                x, y, xerr=xerr, yerr=yerr,
+                fmt=marker, color=color, ecolor=color,
+                elinewidth=0.7, capsize=1.8, capthick=0.7,
+                markersize=msize, markeredgecolor="white", markeredgewidth=0.6,
+                zorder=3,
+            )
+            for item in caplines + barlinecols:
+                item.set_alpha(0.5)
 
         for key, label, color, marker, (ox, oy) in points:
             run = self.v4_runs[key]
@@ -1190,25 +1210,38 @@ class PaperDeliverablesGenerator:
             y = 100 * d_y
             xerr = [[x - 100 * lo_x], [100 * hi_x - x]]
             yerr = [[y - 100 * lo_y], [100 * hi_y - y]]
+            msize = 5 if marker != "*" else 7.5
 
-            ax.errorbar(
-                x, y, xerr=xerr, yerr=yerr,
-                fmt=marker, color=color, ecolor=color, elinewidth=0.8,
-                capsize=2, capthick=0.8, markersize=5 if marker != "*" else 8,
-                label=label if "Upper" in label else None, zorder=3
-            )
-            ax.annotate(
-                label, (x, y), xytext=(ox, oy), textcoords="offset points",
-                fontsize=5.5, color=OKABE_ITO["black"],
-                bbox=dict(boxstyle="round,pad=0.15", fc="white", ec="none", alpha=0.6)
-            )
+            _plot_point(ax, x, y, xerr, yerr, marker, color, msize)
+            _plot_point(axins, x, y, xerr, yerr, marker, color, msize)
 
-        ax.set_xlabel("Cat 1--4 Hit@10 Gain vs Flat (pp)", fontsize=8)
+            if label in inset_labels:
+                axins.annotate(
+                    label, (x, y), xytext=(ox, oy), textcoords="offset points",
+                    fontsize=6.5, color=OKABE_ITO["black"], weight="bold",
+                    bbox=dict(boxstyle="round,pad=0.12", fc="white", ec="none", alpha=0.75),
+                    zorder=4,
+                )
+            else:
+                ax.annotate(
+                    label, (x, y), xytext=(ox, oy), textcoords="offset points",
+                    fontsize=6.5, color=OKABE_ITO["black"], weight="bold",
+                    bbox=dict(boxstyle="round,pad=0.15", fc="white", ec="none", alpha=0.75),
+                    zorder=4,
+                )
+
+        axins.set_xlim(9.2, 17.5)
+        axins.set_ylim(-6.5, 3.5)
+        axins.tick_params(labelsize=5.5, length=2, pad=1.5)
+        ax.indicate_inset_zoom(axins, edgecolor=OKABE_ITO["grey"], linewidth=0.7, alpha=0.7)
+
+        ax.set_xlabel("Cat 1-4 Hit@10 Gain vs Flat (pp)", fontsize=8)
         ax.set_ylabel("Cat 5 Hit@10 Change vs Flat (pp)", fontsize=8)
         ax.set_xlim(-2, 22)
-        ax.set_ylim(-52, 15)
+        ax.set_ylim(-52, 16)
         ax.grid(True, linestyle=":", alpha=0.5, zorder=0)
 
+        fig.tight_layout()
         self._save_figure(fig, "fig2_scatter_cat14_vs_cat5")
 
     # ==========================================================================
@@ -1222,14 +1255,14 @@ class PaperDeliverablesGenerator:
         qids_cat5 = [q for q in qids_all if flat[q]["category"] == 5]
 
         controls = [
-            ("flat", "Flat\nHybrid", False),
-            ("hard_random", "Hard\nRandom", False),
-            ("pool_matched", "Pool\nMatched", False),
-            ("hard_wrong", "Hard\nWrong", False),
-            ("recency", "Recency\nBaseline", False),
-            ("pool_matched_gold", "Pool-Match\nGold*", True),
-            ("hard_pred", "Hard\nPredicted", False),
-            ("hard_gold", "Hard\nGold*", True),
+            ("flat", "Flat Hybrid", False),
+            ("hard_random", "Hard Random", False),
+            ("pool_matched", "Pool Matched", False),
+            ("hard_wrong", "Hard Wrong", False),
+            ("recency", "Recency", False),
+            ("pool_matched_gold", "Pool-Match Gold*", True),
+            ("hard_pred", "Hard Predicted", False),
+            ("hard_gold", "Hard Gold*", True),
         ]
 
         c14_means = []
@@ -1246,13 +1279,13 @@ class PaperDeliverablesGenerator:
             labels.append(disp)
             is_upper_list.append(is_upper)
 
-        fig, ax = plt.subplots(figsize=(3.5, 2.7), dpi=300)
+        fig, ax = plt.subplots(figsize=(3.8, 2.9), dpi=300)
         x = np.arange(len(labels))
         width = 0.35
 
         bars1 = ax.bar(
             x - width / 2, c14_means, width,
-            label="Cat 1--4 Hit@10", color=OKABE_ITO["blue"],
+            label="Cat 1-4 Hit@10", color=OKABE_ITO["blue"],
             hatch=["//" if u else "" for u in is_upper_list],
             edgecolor=OKABE_ITO["black"], linewidth=0.6, zorder=3
         )
@@ -1269,15 +1302,16 @@ class PaperDeliverablesGenerator:
 
         ax.set_ylabel("Hit@10 (%)", fontsize=8)
         ax.set_xticks(x)
-        ax.set_xticklabels(labels, fontsize=6.5)
+        ax.set_xticklabels(labels, fontsize=6.2, rotation=38, ha="right", rotation_mode="anchor")
         ax.set_ylim(0, 90)
-        ax.legend(loc="upper left", fontsize=6.5, framealpha=0.8)
+        ax.legend(loc="upper left", fontsize=6.5, framealpha=0.85)
         ax.grid(True, axis="y", linestyle=":", alpha=0.5, zorder=0)
 
-        # Note about asterisk
-        ax.text(0.98, 0.03, "*Upper Bound (uses gold)", transform=ax.transAxes,
-                fontsize=5.5, color=OKABE_ITO["grey"], ha="right", va="bottom", fontstyle="italic")
+        # Note about asterisk moved below axis
+        ax.text(1.0, -0.30, "*Upper bound (uses gold)", transform=ax.transAxes,
+                fontsize=6.5, color=OKABE_ITO["grey"], ha="right", va="top", fontstyle="italic")
 
+        fig.tight_layout()
         self._save_figure(fig, "fig3_controls_barchart")
 
     # ==========================================================================
@@ -1314,7 +1348,7 @@ class PaperDeliverablesGenerator:
             c5_err_lo.append(100 * (d5 - lo5))
             c5_err_hi.append(100 * (hi5 - d5))
 
-        fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(3.4, 3.2), sharex=True, dpi=300)
+        fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(3.3, 3.2), sharex=True, dpi=300)
 
         # Top panel: Cat1-4 Gain
         ax1.axhline(0, color=OKABE_ITO["grey"], linestyle="--", linewidth=0.7)
@@ -1322,27 +1356,27 @@ class PaperDeliverablesGenerator:
         ax1.errorbar(
             weights, c14_diffs, yerr=[c14_err_lo, c14_err_hi],
             fmt="-o", color=OKABE_ITO["blue"], ecolor=OKABE_ITO["blue"],
-            elinewidth=1.0, capsize=2.5, markersize=4.5, label="Cat 1--4 Gain"
+            elinewidth=1.0, capsize=2.5, markersize=4.5, label="Cat 1-4 Gain"
         )
-        ax1.set_ylabel(r"$\Delta$ Cat 1--4 (pp)", fontsize=7.5)
+        ax1.set_ylabel("Gain: Cat 1-4 (pp)", fontsize=7.5)
         ax1.grid(True, linestyle=":", alpha=0.5)
         ax1.set_ylim(-1, 18)
-        ax1.text(0.21, 10.5, "Selected\n$w=0.20$", fontsize=6, color=OKABE_ITO["bluish_green"], weight="bold")
+        ax1.text(0.24, 4.5, "Selected\nw = 0.20", fontsize=6.5, color=OKABE_ITO["bluish_green"], weight="bold", ha="left")
 
         # Bottom panel: Cat5 Change
         ax2.axhline(0, color=OKABE_ITO["grey"], linestyle="--", linewidth=0.7)
-        ax2.axhline(-1.0, color=OKABE_ITO["vermillion"], linestyle="--", linewidth=0.8, alpha=0.9, label=r"LOCO Limit ($-1$\,pp)")
+        ax2.axhline(-1.0, color=OKABE_ITO["vermillion"], linestyle="--", linewidth=0.8, alpha=0.9, label="Cat 5 limit (-1 pp)")
         ax2.axvline(0.2, color=OKABE_ITO["bluish_green"], linestyle=":", linewidth=1.0, alpha=0.8)
         ax2.errorbar(
             weights, c5_diffs, yerr=[c5_err_lo, c5_err_hi],
             fmt="-s", color=OKABE_ITO["orange"], ecolor=OKABE_ITO["orange"],
             elinewidth=1.0, capsize=2.5, markersize=4.5, label="Cat 5 Change"
         )
-        ax2.set_xlabel(r"Speaker Weight $w$", fontsize=8)
-        ax2.set_ylabel(r"$\Delta$ Cat 5 (pp)", fontsize=7.5)
+        ax2.set_xlabel("Speaker Weight w", fontsize=8)
+        ax2.set_ylabel("Change: Cat 5 (pp)", fontsize=7.5)
         ax2.grid(True, linestyle=":", alpha=0.5)
-        ax2.set_ylim(-13, 4)
-        ax2.legend(loc="lower left", fontsize=6, framealpha=0.8)
+        ax2.set_ylim(-15.5, 5)
+        ax2.legend(loc="lower left", fontsize=6.5, framealpha=0.85)
 
         fig.tight_layout()
         self._save_figure(fig, "fig4_speaker_weight_sweep")
@@ -1386,7 +1420,7 @@ class PaperDeliverablesGenerator:
         pref_all_vals = [pref[q]["hit10"] for q in qids_all]
         pooled_d, pooled_lo, pooled_hi, _ = paired_bootstrap(flat_all_vals, pref_all_vals)
 
-        fig, ax = plt.subplots(figsize=(3.4, 3.2), dpi=300)
+        fig, ax = plt.subplots(figsize=(3.3, 3.2), dpi=300)
         y_pos = np.arange(len(conv_ids))
 
         # Zero line
@@ -1410,27 +1444,32 @@ class PaperDeliverablesGenerator:
             elinewidth=1.2, capsize=3, markersize=5, zorder=5
         )
 
-        # Labels
+        # Labels (plain text "Pooled", no raw LaTeX)
         all_y = list(y_pos) + [y_pooled]
-        all_labels = conv_ids + [r"\textbf{Pooled (10/10)}"]
+        all_labels = conv_ids + ["Pooled"]
         ax.set_yticks(all_y)
-        ax.set_yticklabels(all_labels, fontsize=6.5)
-        ax.set_xlabel(r"$\Delta$ Hit@10 vs Flat Baseline (pp)", fontsize=8)
+        ax.set_yticklabels(all_labels, fontsize=6.8)
+        ax.set_xlabel("Hit@10 Diff vs Flat Baseline (pp)", fontsize=8)
         ax.set_xlim(-8, 25)
         ax.grid(True, axis="x", linestyle=":", alpha=0.5, zorder=0)
 
         # Custom legend
         from matplotlib.lines import Line2D
         custom_lines = [
-            Line2D([0], [0], marker="o", color="w", markerfacecolor=OKABE_ITO["blue"], markersize=5, label="Cat 1--4"),
+            Line2D([0], [0], marker="o", color="w", markerfacecolor=OKABE_ITO["blue"], markersize=5, label="Cat 1-4"),
             Line2D([0], [0], marker="s", color="w", markerfacecolor=OKABE_ITO["orange"], markersize=5, label="Cat 5"),
             Line2D([0], [0], marker="D", color="w", markerfacecolor=OKABE_ITO["black"], markersize=5, label="Overall"),
             Line2D([0], [0], marker="D", color="w", markerfacecolor=OKABE_ITO["bluish_green"], markersize=5, label="Pooled (95% CI)"),
         ]
-        ax.legend(handles=custom_lines, loc="lower right", fontsize=6, framealpha=0.85)
+        ax.legend(handles=custom_lines, loc="lower center", bbox_to_anchor=(0.5, 1.02), ncol=2, fontsize=6.2, framealpha=0.85)
 
         fig.tight_layout()
         self._save_figure(fig, "fig5_per_conv_dotplot_prefixed")
+
+    def make_fig1(self) -> None:
+        print("[11/13] Generating Fig1 Retrieval Pipeline Conditions...")
+        import subprocess
+        subprocess.run([sys.executable, str(PAPER_DIR / "make_fig1.py")], check=True)
 
     # ==========================================================================
     # Run All
@@ -1443,11 +1482,12 @@ class PaperDeliverablesGenerator:
         self.make_t5_router_stats()
         self.make_t6_v3_small_pool()
         self.make_t7_audit_appendix()
+        self.make_fig1()
         self.make_fig2_scatter()
         self.make_fig3_controls()
         self.make_fig4_weight_sweep()
         self.make_fig5_per_conv()
-        print("\nAll 7 tables and 4 figures successfully generated!")
+        print("\nAll 7 tables and 5 figures successfully generated!")
 
 
 if __name__ == "__main__":

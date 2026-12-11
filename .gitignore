@@ -61,3 +61,9 @@ RESULTS.md
 # Evaluation results
 eval/results/
 local_qdrant_db/
+
+# Internal audit / release notes / legacy
+CLEANUP_AUDIT.md
+RELEASE_REPORT.md
+ARCHITECTURE.md
+run_eval_v3.sh
