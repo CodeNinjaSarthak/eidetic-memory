@@ -18,9 +18,8 @@ from __future__ import annotations
 import argparse
 import csv
 import json
-from pathlib import Path
 import random
-import sys
+from pathlib import Path
 from typing import Any
 
 from sklearn.metrics import cohen_kappa_score, confusion_matrix
@@ -35,7 +34,7 @@ def load_key(key_path: Path) -> dict[int, dict[str, str]]:
         raise FileNotFoundError(f"Key file not found: {key_path}")
 
     key_data = {}
-    with open(key_path, "r", encoding="utf-8") as f:
+    with open(key_path, encoding="utf-8") as f:
         reader = csv.DictReader(f)
         for row in reader:
             r_id = int(row["row_id"])
@@ -111,7 +110,7 @@ def load_sheet(sheet_path: Path) -> dict[int, dict[str, Any]]:
             }
 
     elif sheet_path.suffix.lower() == ".csv":
-        with open(sheet_path, "r", encoding="utf-8") as f:
+        with open(sheet_path, encoding="utf-8") as f:
             reader = csv.DictReader(f)
             headers_lower = {k.strip().lower(): k for k in (reader.fieldnames or [])}
             if "row_id" not in headers_lower or "label" not in headers_lower:
@@ -220,7 +219,7 @@ def run_retrieval_recomputation(
             print(f"Warning: {r_path} not found. Skipping retrieval recomputation for {r_name}.")
             continue
         scores = {}
-        with open(r_path, "r", encoding="utf-8") as f:
+        with open(r_path, encoding="utf-8") as f:
             for line in f:
                 if not line.strip():
                     continue

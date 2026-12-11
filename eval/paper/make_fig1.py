@@ -1,9 +1,11 @@
 """Figure 1: where speaker information enters the retrieval pipeline. Run: python eval/paper/make_fig1.py"""
 from pathlib import Path
+
 import matplotlib
+
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
-from matplotlib.patches import FancyBboxPatch, FancyArrowPatch, Circle
+from matplotlib.patches import Circle, FancyArrowPatch, FancyBboxPatch
 
 # Determine output directories relative to script location
 SCRIPT_DIR = Path(__file__).resolve().parent

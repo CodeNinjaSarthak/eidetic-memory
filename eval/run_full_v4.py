@@ -101,7 +101,7 @@ def is_run_completed(run_name: str) -> bool:
     jsonl_file = out_dir / f"{run_name}.jsonl"
     if summary_file.exists() and jsonl_file.exists():
         try:
-            with open(summary_file, "r", encoding="utf-8") as f:
+            with open(summary_file, encoding="utf-8") as f:
                 d = json.load(f)
             if d.get("total_queries", 0) >= 1980:
                 return True

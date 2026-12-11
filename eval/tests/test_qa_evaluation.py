@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from pathlib import Path
 import sys
+from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
 _repo_root = Path(__file__).resolve().parent.parent.parent
@@ -15,10 +15,8 @@ if "eval" in sys.modules and getattr(sys.modules["eval"], "__file__", None) is N
     del sys.modules["eval"]
 
 import pytest
-
 from eval.locomo_loader import extract_qa_entries
 from eval.models import QAEvaluationResult
-from eval.qa_aggregation import aggregate_qa_results
 from eval.qa_generator import (
     QA_SYSTEM_PROMPT,
     format_qa_context,
@@ -30,6 +28,7 @@ from eval.qa_metrics import (
     normalize_answer,
     token_f1_score,
 )
+
 from storage.models import MemoryFact
 
 
@@ -238,6 +237,7 @@ def test_qa_system_prompt_constraints():
 @pytest.mark.asyncio
 async def test_user_id_convention_matches_ingestion():
     from eval.config import ExperimentConfig
+
     from eval.run_qa_experiment import evaluate_single_qa_entry
 
     entry = {
@@ -278,6 +278,7 @@ async def test_user_id_convention_matches_ingestion():
 @pytest.mark.asyncio
 async def test_evaluate_single_qa_entry_routing_decision_fields():
     from eval.config import ExperimentConfig
+
     from eval.run_qa_experiment import evaluate_single_qa_entry
     from retrieval.speaker_router import RoutingDecision
 

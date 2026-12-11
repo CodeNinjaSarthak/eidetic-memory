@@ -6,9 +6,8 @@ import argparse
 import asyncio
 import dataclasses
 import json
-from pathlib import Path
 import sys
-import time
+from pathlib import Path
 from typing import Any
 
 from dotenv import load_dotenv
@@ -41,7 +40,7 @@ from config.settings import Settings
 from eval.config import ExperimentConfig
 from eval.locomo_loader import extract_qa_entries, load_locomo_dataset
 from eval.metrics import extract_gold_evidence
-from eval.models import AggregatedQAEvaluationResult, QAEvaluationResult
+from eval.models import QAEvaluationResult
 from eval.oracle import (
     oracle_speakers_from_evidence,
     resolve_pool_matched_gold_turns,
@@ -50,7 +49,11 @@ from eval.oracle import (
 )
 from eval.qa_aggregation import aggregate_qa_results
 from eval.qa_generator import DEFAULT_MODEL, generate_qa_answer
-from eval.qa_metrics import calculate_adversarial_metrics, exact_match_score, token_f1_score
+from eval.qa_metrics import (
+    calculate_adversarial_metrics,
+    exact_match_score,
+    token_f1_score,
+)
 from llm.embeddings import get_embedding_service
 from llm.generation.ollama import OllamaService
 from retrieval.retriever import MemoryRetriever

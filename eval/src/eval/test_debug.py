@@ -1,6 +1,7 @@
 
 import sys
 from pathlib import Path
+
 _repo_root = Path(__file__).resolve().parent.parent.parent.parent
 _paths_to_add = [
     str(_repo_root / 'eval' / 'src'),
@@ -20,4 +21,3 @@ for i, x in enumerate(sys.path[:10]):
 print('config in sys.modules:', 'config' in sys.modules)
 if 'config' in sys.modules:
     print('config is:', sys.modules['config'])
-from config.settings import Settings

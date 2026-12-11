@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-from pathlib import Path
 import sys
+from pathlib import Path
 
 _repo_root = Path(__file__).resolve().parent.parent.parent
 eval_src_path = str(_repo_root / "eval" / "src")
@@ -10,15 +10,15 @@ if eval_src_path not in sys.path:
 if "eval" in sys.modules and getattr(sys.modules["eval"], "__file__", None) is None:
     del sys.modules["eval"]
 
-import pytest
-from unittest.mock import AsyncMock, patch
 
+import pytest
 from eval.config import ExperimentConfig
 from eval.oracle import (
     resolve_pool_matched_gold_turns,
     resolve_pool_matched_turns,
     resolve_speakers,
 )
+
 from retrieval.config import RetrievalConfig
 from retrieval.retriever import MemoryRetriever
 from storage.models import MemoryFact
@@ -73,7 +73,7 @@ class DummyMemoryStore:
 def test_pool_matched_turns_size_and_determinism():
     turn_map = {f"D1:{i}": ("Caroline" if i % 2 == 0 else "Melanie") for i in range(1, 21)}
     gold_speakers = ["Caroline"]  # 10 turns
-    
+
     # Check deterministic sampling
     t1 = resolve_pool_matched_turns("q1", gold_speakers, turn_map, seed=42)
     t2 = resolve_pool_matched_turns("q1", gold_speakers, turn_map, seed=42)
@@ -89,7 +89,7 @@ def test_pool_matched_turns_size_and_determinism():
 def test_adaptive_mixed_no_gold_leakage():
     turn_map = {"D1:1": "Caroline", "D1:2": "Melanie"}
     question = "What did Caroline research about photography?"
-    
+
     # Gold speakers parameter is passed as empty list to demonstrate no gold leakage
     spks = resolve_speakers("predicted", question, "q_test", gold_speakers=[], turn_speaker_map=turn_map)
     assert spks == ["Caroline"]

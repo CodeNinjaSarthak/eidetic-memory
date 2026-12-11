@@ -13,10 +13,10 @@ from __future__ import annotations
 
 import argparse
 import json
-from pathlib import Path
 import random
 import sys
-from typing import Callable
+from collections.abc import Callable
+from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 RESULTS_V4_DIR = REPO_ROOT / "eval" / "results" / "v4"
@@ -41,7 +41,7 @@ CANDIDATE_RUNS = {
 def load_query_results(path: Path) -> dict[str, dict]:
     """Load per-query results mapping question_id -> metrics dict."""
     queries = {}
-    with open(path, "r", encoding="utf-8") as f:
+    with open(path, encoding="utf-8") as f:
         for line in f:
             if not line.strip():
                 continue

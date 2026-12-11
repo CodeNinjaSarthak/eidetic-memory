@@ -10,6 +10,8 @@ from typing import TYPE_CHECKING, Any
 
 from tqdm import tqdm
 
+from retrieval.speaker_router import RoutingDecision
+
 from .aggregation import aggregate_results
 from .config import ExperimentConfig
 from .metrics import evaluate_retrieval_query, extract_gold_evidence
@@ -20,7 +22,6 @@ from .oracle import (
     resolve_pool_matched_turns,
     resolve_speakers,
 )
-from retrieval.speaker_router import RoutingDecision
 
 if TYPE_CHECKING:
     from retrieval.retriever import MemoryRetriever

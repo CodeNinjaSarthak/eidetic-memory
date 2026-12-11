@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-import json
-from pathlib import Path
 import sys
+from pathlib import Path
+
 import pytest
 
 _repo_root = Path(__file__).resolve().parent.parent.parent
@@ -22,9 +22,6 @@ from analyze_manual_evidence_review import (
     compute_category_label_breakdown,
     compute_metrics_by_manual_label,
     compute_non_gold_retrieval_comparison,
-    generate_markdown_report,
-    load_retrieval_results,
-    load_review_json_metadata,
     parse_markdown_classifications,
 )
 

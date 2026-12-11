@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import csv
-from pathlib import Path
 import sys
 import zipfile
+from pathlib import Path
+
 import openpyxl
 import pytest
 
@@ -17,7 +18,7 @@ eval_path = str(_repo_root / "eval")
 if eval_path not in sys.path:
     sys.path.insert(0, eval_path)
 
-from analyze_agreement import load_key, load_sheet, bootstrap_hit10
+from analyze_agreement import bootstrap_hit10, load_key, load_sheet
 
 
 def test_load_key_valid(tmp_path: Path):

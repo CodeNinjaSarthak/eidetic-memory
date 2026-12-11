@@ -170,7 +170,7 @@ class QdrantMemoryStore(AbstractMemoryStore):
                     except Exception:
                         pass
             logger.info("Created Qdrant collection '%s'", self._collection_name)
-        
+
         info = await self._client.get_collection(self._collection_name)
         existing_dim = None
         params = getattr(info.config, "params", None)

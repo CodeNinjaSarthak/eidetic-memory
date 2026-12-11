@@ -6,11 +6,10 @@ from collections.abc import Sequence
 
 import pytest
 
-
 from retrieval.config import RetrievalConfig
 from retrieval.retriever import (
-    MemoryRetriever,
     NEUTRAL_SPEAKER_SCORE,
+    MemoryRetriever,
     compute_speaker_score,
 )
 from retrieval.speaker_router import RoutingDecision

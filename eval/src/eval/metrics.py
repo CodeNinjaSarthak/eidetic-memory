@@ -8,6 +8,7 @@ from .models import RetrievalEvaluationResult
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
+
     from retrieval.config import RetrievalResult
     from storage.models import MemoryFact
 

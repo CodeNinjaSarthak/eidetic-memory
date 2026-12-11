@@ -14,7 +14,6 @@ if eval_path not in sys.path:
 if "eval" in sys.modules and getattr(sys.modules["eval"], "__file__", None) is None:
     del sys.modules["eval"]
 
-import pytest
 from audit_locomo_evidence import (
     audit_single_qa_entry,
     calculate_lexical_overlap,

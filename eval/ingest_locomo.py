@@ -12,6 +12,7 @@ Reads .env.development for configuration.
 Stores embeddings in Qdrant collection: locomo_eval
 """
 
+import asyncio
 import json
 import os
 import re
@@ -22,12 +23,9 @@ from pathlib import Path
 from uuid import NAMESPACE_DNS, uuid5
 
 from dotenv import load_dotenv
-from openai import AzureOpenAI
 from qdrant_client import QdrantClient
 from qdrant_client.models import Distance, PayloadSchemaType, PointStruct, VectorParams
 from tqdm import tqdm
-
-import asyncio
 
 # ── sys.path setup for backend imports ───────────────────────
 _repo_root = Path(__file__).resolve().parent.parent

@@ -23,13 +23,12 @@ Metrics:
 from __future__ import annotations
 
 import argparse
-from collections import defaultdict
 import json
-from pathlib import Path
 import pickle
 import random
 import sqlite3
-import sys
+from collections import defaultdict
+from pathlib import Path
 from typing import Any
 
 from scipy.stats import binomtest
@@ -40,7 +39,7 @@ def load_qa_run(jsonl_path: Path) -> dict[str, dict[str, Any]]:
     if not jsonl_path.exists():
         raise FileNotFoundError(f"QA JSONL file not found: {jsonl_path}")
     data = {}
-    with open(jsonl_path, "r", encoding="utf-8") as f:
+    with open(jsonl_path, encoding="utf-8") as f:
         for line in f:
             if not line.strip():
                 continue
@@ -318,7 +317,7 @@ def run_full_analysis(
     for b_run, a_run in comparisons:
         comp_key = f"{b_run}_vs_{a_run}"
         structured_results["comparisons"][comp_key] = {}
-        print(f"\n" + "#" * 80)
+        print("\n" + "#" * 80)
         print(f"COMPARISON: {b_run} (B) vs {a_run} (A)")
         print("#" * 80)
 
@@ -376,7 +375,7 @@ def run_full_analysis(
             print(f"  Conversation Sign Test: Wins={w}, Ties={t}, Losses={l} (p={s_p:.4f}), Mean Conv Diff={mean_cd:+.4f}")
 
             # Per-category breakdown for Cat 1-4
-            print(f"  Per-Category Breakdown:")
+            print("  Per-Category Breakdown:")
             for cat_id, cat_lbl in [(1, "Cat 1 (Single)"), (2, "Cat 2 (Temporal)"), (3, "Cat 3 (Multi)"), (4, "Cat 4 (Open)")]:
                 cat_diffs = [
                     runs[b_run][q][metric] - runs[a_run][q][metric]

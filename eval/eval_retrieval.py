@@ -14,6 +14,7 @@ Reports Hit@1, Hit@3, Hit@5, Hit@10, Hit@20 by category.
 """
 
 import argparse
+import asyncio
 import json
 import os
 import random
@@ -23,12 +24,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from dotenv import load_dotenv
-from openai import AzureOpenAI
 from qdrant_client import QdrantClient
 from qdrant_client.models import FieldCondition, Filter, MatchValue
 from tqdm import tqdm
-
-import asyncio
 
 _repo_root = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_repo_root / "backend" / "packages" / "config" / "src"))

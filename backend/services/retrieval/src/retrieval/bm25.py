@@ -1,7 +1,7 @@
 """BM25 lexical retrieval component for MemoryFact ranking."""
 
-from dataclasses import dataclass
 import re
+from dataclasses import dataclass
 
 from rank_bm25 import BM25Okapi
 

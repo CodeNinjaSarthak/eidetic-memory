@@ -6,10 +6,9 @@ Generates outputs for Parts A1 - A7 into eval/results/v3_analysis/.
 from __future__ import annotations
 
 import json
-from pathlib import Path
 import random
-import re
 import sys
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -28,7 +27,7 @@ from eval.oracle import oracle_speakers_from_evidence, resolve_speakers
 
 def load_jsonl(path: str | Path) -> dict[str, dict[str, Any]]:
     out = {}
-    with open(path, "r", encoding="utf-8") as f:
+    with open(path, encoding="utf-8") as f:
         for line in f:
             line = line.strip()
             if not line:

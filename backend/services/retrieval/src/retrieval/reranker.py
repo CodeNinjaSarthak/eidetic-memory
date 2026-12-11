@@ -1,9 +1,9 @@
 """Standalone Cross-Encoder reranking module for retrieval candidates."""
 
-from abc import ABC, abstractmethod
 import asyncio
 import logging
 import os
+from abc import ABC, abstractmethod
 from typing import Any
 
 from storage.models import MemoryFact

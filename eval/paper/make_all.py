@@ -27,9 +27,9 @@ from __future__ import annotations
 
 import csv
 import json
-from pathlib import Path
 import random
 import sys
+from pathlib import Path
 from typing import Any
 
 # Ensure eval and eval/src are in sys.path
@@ -38,6 +38,7 @@ sys.path.insert(0, str(REPO_ROOT / "eval" / "src"))
 sys.path.insert(0, str(REPO_ROOT / "eval"))
 
 import matplotlib
+
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
@@ -154,7 +155,7 @@ def load_retrieval_run(jsonl_path: Path) -> dict[str, dict[str, Any]]:
     if not jsonl_path.exists():
         raise FileNotFoundError(f"Missing file: {jsonl_path}")
     queries = {}
-    with open(jsonl_path, "r", encoding="utf-8") as f:
+    with open(jsonl_path, encoding="utf-8") as f:
         for line in f:
             if not line.strip():
                 continue
@@ -182,7 +183,7 @@ def load_qa_run(jsonl_path: Path) -> dict[str, dict[str, Any]]:
     if not jsonl_path.exists():
         raise FileNotFoundError(f"Missing QA file: {jsonl_path}")
     queries = {}
-    with open(jsonl_path, "r", encoding="utf-8") as f:
+    with open(jsonl_path, encoding="utf-8") as f:
         for line in f:
             if not line.strip():
                 continue
@@ -751,7 +752,7 @@ class PaperDeliverablesGenerator:
         qa_boot_path = QA_DIR / "qa_bootstrap_results.json"
         gold_top10_map = {}
         if qa_boot_path.exists():
-            with open(qa_boot_path, "r", encoding="utf-8") as f:
+            with open(qa_boot_path, encoding="utf-8") as f:
                 qb = json.load(f)
                 rlink = qb.get("retrieval_to_qa_link", {})
                 for rname, rinfo in rlink.items():

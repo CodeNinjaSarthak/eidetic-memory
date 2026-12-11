@@ -14,8 +14,8 @@ from __future__ import annotations
 import argparse
 import json
 import random
-from pathlib import Path
 import sys
+from pathlib import Path
 from typing import Any
 
 _repo_root = Path(__file__).resolve().parent.parent
@@ -44,7 +44,7 @@ def load_audit_report(report_path: str | Path) -> dict[str, Any]:
     if not p.exists():
         raise FileNotFoundError(f"Audit report file not found: {p}")
 
-    with open(p, "r", encoding="utf-8") as f:
+    with open(p, encoding="utf-8") as f:
         data = json.load(f)
     return data
 
@@ -244,10 +244,10 @@ def generate_markdown_review(cases: list[dict[str, Any]], seed: int = 42) -> str
             lines.append(f"- **Question**: {question}")
             lines.append(f"- **Reference Answer**: `{ref_ans}`")
             lines.append(f"- **Gold Evidence IDs**: `{gold_ids}`")
-            lines.append(f"- **Gold Evidence Text**:")
+            lines.append("- **Gold Evidence Text**:")
             lines.append(f"  > {gold_text}")
             lines.append(f"- **Best Non-Gold Evidence ID**: `{best_other_id}` (Speaker: {best_other_speaker})")
-            lines.append(f"- **Best Non-Gold Evidence Text**:")
+            lines.append("- **Best Non-Gold Evidence Text**:")
             lines.append(f"  > {best_other_text}")
             lines.append("- **Lexical Overlap Scores**:")
             lines.append(f"  - Gold Containment: `{scores['gold_containment']:.2f}`")

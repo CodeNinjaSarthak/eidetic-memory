@@ -14,10 +14,8 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import json
-import os
-from pathlib import Path
 import sys
+from pathlib import Path
 from typing import Any
 
 from dotenv import load_dotenv
@@ -34,9 +32,10 @@ sys.path.insert(0, str(_repo_root / "backend" / "services" / "storage" / "src"))
 sys.path.insert(0, str(_repo_root / "backend" / "services" / "llm" / "src"))
 sys.path.insert(0, str(_repo_root / "backend" / "services" / "retrieval" / "src"))
 
-from config.settings import Settings
 from eval.locomo_loader import extract_qa_entries, load_locomo_dataset
 from eval.oracle import oracle_speakers_from_evidence
+
+from config.settings import Settings
 from llm.embeddings import get_embedding_service
 from retrieval.config import RetrievalConfig
 from retrieval.retriever import MemoryRetriever

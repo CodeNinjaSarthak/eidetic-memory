@@ -1,6 +1,7 @@
 """Unit tests for local embedding service, factory, settings, and Qdrant dimension validation."""
 
 from unittest.mock import AsyncMock, MagicMock
+
 import pytest
 
 from config.settings import Settings
@@ -191,6 +192,7 @@ async def test_concurrent_embedding_model_initialization_happens_once(
     import sys
     import threading
     import time
+
     import llm.embeddings.local as local_module
 
     # Reset cache to ensure model is not already loaded

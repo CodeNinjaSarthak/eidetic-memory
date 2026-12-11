@@ -12,8 +12,6 @@ if eval_path not in sys.path:
 if "eval" in sys.modules and getattr(sys.modules["eval"], "__file__", None) is None:
     del sys.modules["eval"]
 
-import pytest
-from storage.models import MemoryFact
 from diagnose_retrieval_failures import (
     check_gold_hits,
     find_gold_evidence_rank,
@@ -21,6 +19,8 @@ from diagnose_retrieval_failures import (
     get_fact_dia_id,
     get_fact_speaker,
 )
+
+from storage.models import MemoryFact
 
 
 def test_get_fact_dia_id_from_metadata():

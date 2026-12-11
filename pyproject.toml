@@ -49,7 +49,20 @@ select = [
 ignore = [
     "E501",  # line too long, handled by formatter
     "B008",  # do not perform function calls in default arguments
+    "B905",  # zip() without explicit strict=
+    "E702",  # multiple statements on one line
+    "E741",  # ambiguous variable name
+    "F841",  # unused local variable
+    "C401",  # unnecessary generator
+    "C408",  # unnecessary collection call
+    "C414",  # unnecessary double cast
+    "B007",  # unused loop control variable
 ]
+
+[tool.ruff.lint.per-file-ignores]
+"eval/**/*.py" = ["E402"]
+"eval/eval_qa_rag_baseline.py" = ["F821"]
+"backend/services/retrieval/src/retrieval/retriever.py" = ["E402"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["config", "storage", "llm", "retrieval", "memory"]

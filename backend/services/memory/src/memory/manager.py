@@ -6,8 +6,8 @@ into a single entry point for adding and searching memories.
 
 import asyncio
 import logging
-
 from datetime import datetime
+from typing import Any
 
 from llm.embeddings.base import AbstractEmbeddingService
 from llm.generation.base import AbstractLLMService

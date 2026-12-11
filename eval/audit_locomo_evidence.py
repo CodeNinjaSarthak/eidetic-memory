@@ -14,9 +14,8 @@ from __future__ import annotations
 import argparse
 import json
 import re
-
-from pathlib import Path
 import sys
+from pathlib import Path
 from typing import Any
 
 _repo_root = Path(__file__).resolve().parent.parent

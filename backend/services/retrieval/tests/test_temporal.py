@@ -1,11 +1,9 @@
 """Unit tests for session-level temporal relevance scoring."""
 
 from datetime import UTC, datetime, timedelta, timezone
-import pytest
 
 from retrieval.temporal import (
     NEUTRAL_TEMPORAL_SCORE,
-    TemporalAnchor,
     compute_session_temporal_score,
     extract_temporal_anchor,
     parse_datetime_str,

@@ -1,6 +1,7 @@
 """Tests for FastAPI dependency factories and provider selection."""
 
 from api.dependencies import _build_llm_service
+
 from config.settings import Settings
 from llm.generation.ollama import OllamaService
 

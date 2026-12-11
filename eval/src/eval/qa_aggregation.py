@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import statistics
-from typing import Sequence
+from collections.abc import Sequence
 
 from .locomo_loader import CATEGORIES
 from .models import AggregatedQAEvaluationResult, QACategorySummary, QAEvaluationResult

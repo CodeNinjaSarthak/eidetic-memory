@@ -3,13 +3,12 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path
 import sys
+from pathlib import Path
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 # ── sys.path setup for package imports ────────────────────────
-import sys
-from pathlib import Path
 _repo_root = Path(__file__).resolve().parent.parent.parent
 eval_src_path = str(_repo_root / "eval" / "src")
 if eval_src_path not in sys.path:
@@ -18,10 +17,8 @@ if eval_src_path not in sys.path:
 if "eval" in sys.modules and getattr(sys.modules["eval"], "__file__", None) is None:
     del sys.modules["eval"]
 
-import eval
 
 import pytest
-
 from eval.aggregation import aggregate_results
 from eval.config import ExperimentConfig
 from eval.metrics import (
@@ -32,9 +29,10 @@ from eval.metrics import (
     extract_gold_evidence,
     match_provenance,
 )
-from eval.models import AggregatedEvaluationResult, RetrievalEvaluationResult
-from eval.oracle import OracleSpeakerRouter, oracle_speakers_from_evidence
+from eval.models import RetrievalEvaluationResult
+from eval.oracle import OracleSpeakerRouter
 from eval.runner import ExperimentRunner
+
 from retrieval.config import RetrievalConfig, RetrievalResult
 from retrieval.retriever import MemoryRetriever
 from retrieval.speaker_router import RoutingDecision
@@ -492,6 +490,7 @@ def test_cli_arg_parser_and_config_mapping():
 @pytest.mark.asyncio
 async def test_cli_main_async_execution(tmp_path):
     from unittest.mock import patch
+
     from eval.run_experiment import main_async
 
     mock_retriever = AsyncMock()
@@ -699,9 +698,9 @@ async def test_concurrent_evaluation_equivalence_and_ordering(tmp_path):
     assert seq_agg.mean_latency_ms == conc_agg.mean_latency_ms
 
     # Verify JSONL output line-by-line equality
-    with open(seq_jsonl, "r", encoding="utf-8") as f:
+    with open(seq_jsonl, encoding="utf-8") as f:
         seq_lines = f.readlines()
-    with open(conc_jsonl, "r", encoding="utf-8") as f:
+    with open(conc_jsonl, encoding="utf-8") as f:
         conc_lines = f.readlines()
     assert seq_lines == conc_lines
 

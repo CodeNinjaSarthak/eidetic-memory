@@ -1,8 +1,8 @@
-from dataclasses import dataclass
 import asyncio
-from datetime import UTC, datetime
 import logging
 import time
+from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Literal
 
 import httpx
@@ -36,6 +36,7 @@ NEUTRAL_SPEAKER_SCORE: float = 0.5
 
 
 from collections.abc import Sequence
+
 
 def compute_speaker_score(
     candidate_speaker: str | None,

@@ -3,10 +3,15 @@
 from __future__ import annotations
 
 import statistics
-from typing import Any, Sequence
+from collections.abc import Sequence
+from typing import Any
 
 from .locomo_loader import CATEGORIES
-from .models import AggregatedEvaluationResult, CategorySummary, RetrievalEvaluationResult
+from .models import (
+    AggregatedEvaluationResult,
+    CategorySummary,
+    RetrievalEvaluationResult,
+)
 
 
 def _mean(values: Sequence[float | None]) -> float | None:

@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-from pathlib import Path
 import sys
-from typing import Any
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from llm.embeddings.base import AbstractEmbeddingService
 
 # Ensure project paths are in sys.path when invoked directly or via python -m
 from dotenv import load_dotenv

@@ -15,8 +15,8 @@ from __future__ import annotations
 import argparse
 import json
 import re
-from pathlib import Path
 import sys
+from pathlib import Path
 from typing import Any
 
 _repo_root = Path(__file__).resolve().parent.parent
@@ -58,7 +58,7 @@ def parse_markdown_classifications(md_path: str | Path) -> list[dict[str, Any]]:
     if not p.exists():
         raise FileNotFoundError(f"Review Markdown file not found: {p}")
 
-    with open(p, "r", encoding="utf-8") as f:
+    with open(p, encoding="utf-8") as f:
         content = f.read()
 
     case_blocks = content.split("### Case ")
@@ -125,7 +125,7 @@ def load_review_json_metadata(json_path: str | Path) -> dict[str, dict[str, Any]
     if not p.exists():
         return {}
 
-    with open(p, "r", encoding="utf-8") as f:
+    with open(p, encoding="utf-8") as f:
         data = json.load(f)
 
     cases = data.get("cases", []) if isinstance(data, dict) else data
@@ -155,7 +155,7 @@ def load_retrieval_results(jsonl_path: str | Path) -> dict[str, dict[str, Any]]:
         raise FileNotFoundError(f"Retrieval results JSONL file not found: {p}")
 
     retrieval_map: dict[str, dict[str, Any]] = {}
-    with open(p, "r", encoding="utf-8") as f:
+    with open(p, encoding="utf-8") as f:
         for line in f:
             line_str = line.strip()
             if not line_str:
@@ -284,7 +284,7 @@ def compute_category_label_breakdown(cases: list[dict[str, Any]]) -> dict[str, d
         cat_key = f"Category {cat_id} ({cat_name})"
         cat_cases = [c for c in cases if c["category"] == cat_id]
 
-        label_counts: dict[str, int] = {lbl: 0 for lbl in sorted(VALID_MANUAL_LABELS)}
+        label_counts: dict[str, int] = dict.fromkeys(sorted(VALID_MANUAL_LABELS), 0)
         for c in cat_cases:
             lbl = c["manual_label"]
             label_counts[lbl] = label_counts.get(lbl, 0) + 1
@@ -465,7 +465,7 @@ def main() -> None:
             f"Found {len(missing_qids)} review question_ids missing from retrieval results: {missing_qids[:5]}"
         )
 
-    overall_counts: dict[str, int] = {lbl: 0 for lbl in sorted(VALID_MANUAL_LABELS)}
+    overall_counts: dict[str, int] = dict.fromkeys(sorted(VALID_MANUAL_LABELS), 0)
     for c in parsed_cases:
         lbl = c["manual_label"]
         overall_counts[lbl] = overall_counts.get(lbl, 0) + 1

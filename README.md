@@ -1,231 +1,109 @@
----
-title: Eidetic Memory Demo
-emoji: 🧠
-colorFrom: indigo
-colorTo: blue
-sdk: docker
-pinned: true
-app_port: 7860
----
+<h1 align="center">Where Does Speaker Information Help Conversational Memory Retrieval?<br>A Controlled Study on LoCoMo</h1>
 
-# 🧠 Eidetic Memory
-
-**Long-term memory for AI agents — extracts, evolves, and retrieves facts across conversations.**
+<p align="center">
+  <a href="https://github.com/CodeNinjaSarthak/eidetic-memory">Sarthak Chauhan</a>
+</p>
 
 <p align="center">
   <img src="https://img.shields.io/badge/python-3.13%2B-blue?style=flat-square" />
   <img src="https://img.shields.io/badge/license-Apache%202.0-green?style=flat-square" />
   <img src="https://github.com/CodeNinjaSarthak/eidetic-memory/actions/workflows/ci.yml/badge.svg" />
-  <img src="https://img.shields.io/badge/LLM-Claude%20%7C%20Gemini%20%7C%20Azure%20%7C%20Groq-purple?style=flat-square" />
-  <img src="https://img.shields.io/badge/vector%20store-Qdrant-red?style=flat-square" />
-  <img src="https://img.shields.io/badge/LoCoMo_QA-66.6%25-brightgreen?style=flat-square" />
+</p>
+
+Official code and reproducibility repository for **"Where Does Speaker Information Help Conversational Memory Retrieval? A Controlled Study on LoCoMo"**.
+
+<p align="center">
+  <img src="eval/paper/fig1_preview.png" width="88%" alt="Where speaker information enters the retrieval pipeline" />
 </p>
 
 ---
 
-## ✨ Why Eidetic Memory
+## Key Findings
 
-- 🧠 **Remembers what matters** — extracts atomic facts from every conversation turn, not raw chat logs
-- ⚡ **Evolves over time** — ADD, UPDATE, DELETE, NOOP decisions keep memory fresh and conflict-free
-- 🎯 **Retrieves the right context** — semantic search + neural reranking surfaces the most recent, relevant facts at query time
-- 🗣️ **Multi-party ready** — per-speaker memory isolation prevents cross-speaker contamination in group conversations
-- 🔌 **Any LLM, any time** — swap Claude, Gemini, Azure OpenAI, or Groq with a single env var
-- 📊 **Benchmark-validated** — 66.6% QA accuracy on LoCoMo, +50.2 pp on temporal questions over RAG, at just 1.02 LLM calls per query
+We evaluate speaker conditioning on **LoCoMo** (10 conversations, 5,882 turns, $n=1{,}982$ questions: Cat 1–4 $n=1{,}536$, Cat 5 adversarial $n=446$) under a fixed retrieval pipeline (`BAAI/bge-base-en-v1.5` dense + BM25 hybrid, 100+100 candidates, top-$K=10$, evaluation depth 100):
 
----
-
-## How It Works
-
-Every conversation turn passes through a four-stage pipeline:
-
-```mermaid
-flowchart TD
-    A[User Message] --> CTX["Context Assembly\ncurrent speaker · rolling summary (every 15 turns) · recent msgs (last 10)"]
-    CTX --> B[ExtractionPipeline]
-    B -->|candidate facts + speaker attribution| C[EvolutionEngine]
-    C -->|ADD / UPDATE / DELETE / NOOP| D[QdrantMemoryStore]
-    D -->|stored embeddings + payloads| E[(Qdrant Vector DB)]
-
-    F[Query] --> G[MemoryRetriever]
-    G -->|embed query| H["Vector Search\ntop-k × 3 candidates\n(per-speaker namespace)"]
-    H --> E
-    E -->|candidates| I[Local Cross-Encoder\ncross-encoder/ms-marco-MiniLM-L-6-v2]
-    I -->|top-k reranked facts| J[Answer Generation LLM]
-    J --> K[Response]
-    J -->|"don't know + non-OD (1.7%)"| L[Two-pass Rephrase]
-    L --> G
-
-    style I fill:#8e44ad,color:#fff
-    style E fill:#e74c3c,color:#fff
-    style J fill:#3498db,color:#fff
-    style CTX fill:#e67e22,color:#fff
-```
+1. **Gold speaker knowledge is a large but partly structural upper bound.** Knowing the gold speaker raises All Hit@10 by **+16.90 pp** (60.09% → 76.99%), but a pool-shrinkage control that keeps the gold evidence (`Pool-matched gold`) reproduces up to **51.3%** of that gain overall (**44.6%** on Cat 1–4).
+2. **Making the speaker visible in the text is the most robust practical signal.** Prefixing each turn as `"Name: text"` (`Prefixed flat`) recovers **66.8%** of the gold gap on Cat 1–4 (**+12.57** of +18.82 pp) with no router and no tuned weight, and beats the flat baseline in **10/10** conversations.
+3. **Scoring and routing add little on top, and hard routing is brittle.** Hard routing from the query reaches 75.33% on Cat 1–4, but drops Cat 5 Hit@10 by **−45.07 pp** (64.80% → 19.73%) because ~75% of adversarial questions name a speaker who is not the evidence speaker.
+4. **Two common add-ons did not help.** An off-the-shelf cross-encoder reranker (`ms-marco-MiniLM-L-6-v2`) lowers All Hit@10 by **−5.80 pp** (60.09% → 54.29%), and session-level temporal weighting adds **+0.81 pp**.
 
 ---
 
-## 📊 Evaluation
+## Installation
 
-Evaluated on the [LoCoMo benchmark](https://github.com/snap-research/locomo) across 10 conversations
-(n=1540 QA pairs) with per-speaker memory isolation.
-
-### Component accuracy
-
-| Metric | Score | Details |
-|--------|-------|---------|
-| Fact extraction recall | **95.0%** | n=100, QA pairs with evidence |
-| Fact extraction precision | **83.0%** | Wilson 95% CI [74.5, 89.1] |
-| Speaker attribution accuracy | **97.0%** | Wilson 95% CI [91.5, 99.0] |
-| Conflict resolution accuracy | **100%** | 26 test cases (ADD/UPDATE/DELETE/NOOP) |
-
-### Retrieval quality
-
-25.5% of incorrect answers had the correct fact present in Qdrant but it did not
-reach the top-30 reranked context window — the primary remaining retrieval bottleneck,
-addressable with sparse vector (BM25) retrieval on re-ingestion.
-
-### End-to-end QA accuracy
-
-| Category | Accuracy |
-|----------|----------|
-| Temporal | **75.1%** |
-| Open-domain | 70.5% |
-| Single-hop | 50.4% |
-| Multi-hop | 51.0% |
-| **Overall** | **66.6%** |
-
-Bootstrap 95% CIs: Overall [64.4%, 68.8%], Temporal [69.9%, 80.1%]  
-Average LLM calls per query: **1.02** (two-pass fires on 1.7% of non-open-domain queries)
-
-### SOTA Comparison (LoCoMo, LLM-as-judge)
-
-| System | Overall | Temporal | Notes |
-|--------|---------|----------|-------|
-| RAG baseline (ours) | 44.4% | 24.9% | Direct retrieval over raw turns |
-| Pipeline v2 (ours) | 46.6% | 57.3% | Per-speaker isolation + round-robin, no reranker |
-| Eidetic Memory v1 (ours) | 56.3% | 64.2% | + local cross-encoder |
-| **Eidetic Memory v2 (ours)** | **66.6%** | **75.1%** | + extraction context + prompt opt; 1.02 LLM calls/query |
-| Mem0 (controlled, same judge/answerer/embedder) | 75.3% | 69.2% | No speaker isolation; equal LLM cost (1.0 calls/query) |
-| Memobase | 75.78% | 85.05% | — |
-| Hindsight (OSS-20B) | 83.18% | 76.32% | — |
-| Hindsight (OSS-120B) | 85.67% | 79.44% | — |
-
-Eidetic Memory v2 is the only system in this comparison with per-speaker namespace
-isolation and a neural reranking step. Its temporal score (75.1%) is within noise of
-Hindsight-20B (76.3%) at a fraction of the model scale.
-
-### Progress
-
-| Run | Score | Details |
-|-----|-------|---------|
-| Baseline | 14.8% | Gemini, conv-30 only, top-k=10 |
-| + Per-speaker isolation | 31.8% | Multi-namespace retrieval |
-| + Fixed merge | 52.4% | Round-robin interleaving |
-| + Named entities + two-pass | 53.2% | n=233 |
-| + Isolation + RR, no rerank | 25.8% | n=233 — reranker is load-bearing |
-| + Isolation + RR + local cross-encoder | 55.8% | n=233 |
-| + Isolation + score-based + local cross-encoder | 55.8% | n=233 — merge strategy irrelevant |
-| + NER + two-pass + local cross-encoder | 56.6% | n=233 |
-| + Local cross-encoder (full run, v1) | 56.3% | Full n=1540, all 10 convs |
-| + Extraction context (rolling summary + speaker attribution) | 64.6% | Full n=1540 (+8.3 pp) |
-| **+ Generation prompt optimization (v2, canonical)** | **66.6%** | Full n=1540 (+2.0 pp) |
-
-### Retrieval Architecture
-
-```mermaid
-flowchart LR
-    Q[Question] --> VA["Vector Search\nSpeaker A namespace"]
-    Q --> VB["Vector Search\nSpeaker B namespace"]
-    VA -->|top-k×3 facts| RR["Round-Robin Merge\nzip_longest interleave"]
-    VB -->|top-k×3 facts| RR
-    RR -->|180 candidates| JR["Local Cross-Encoder\n(ms-marco-MiniLM-L-6-v2)"]
-    JR -->|top-30 reranked| LLM["Answer Generation\n1 LLM call"]
-    LLM --> ANS[Answer]
-    style JR fill:#8e44ad,color:#fff
-    style LLM fill:#3498db,color:#fff
-```
-
----
-
-## 🚀 Reproduce Results
+Requires Python 3.13+ and [`uv`](https://docs.astral.sh/uv/).
 
 ```bash
-# 1. Clone and install
 git clone https://github.com/CodeNinjaSarthak/eidetic-memory.git
 cd eidetic-memory
 uv sync --all-packages
-
-# 2. Configure — copy and fill in your API keys
-cp .env.development.example .env.development
-
-# 3. Run the benchmark (requires ingested memories)
-# The cross-encoder model (~66MB) downloads to ~/.cache/huggingface/ on first run.
-# Quick smoke test first (2 conversations, ~2 min) to confirm the pipeline runs:
-uv run python eval/eval_qa_accuracy.py \
-  --conv-ids conv-26 conv-30 \
-  --local-rerank \
-  --output eval/results/smoke_test.json \
-  --concurrency 1
-
-# Full benchmark (all 10 LoCoMo conversations, ~60 min):
-uv run python eval/eval_qa_accuracy.py \
-  --conv-ids conv-26 conv-30 conv-41 conv-42 conv-43 conv-44 \
-             conv-47 conv-48 conv-49 conv-50 \
-  --local-rerank \
-  --output eval/results/my_results.json \
-  --concurrency 1
-
-# Note: --local-rerank requires `sentence-transformers`, which installs automatically
-# on Linux via the platform-gated dependency in services/retrieval. On macOS/Windows
-# it may need manual install (`uv pip install sentence-transformers`). To simply try
-# the system, use the hosted demo linked at the top of this README.
 ```
-
-See [eval/README.md](eval/README.md) for ingestion instructions and full evaluation documentation.
 
 ---
 
-## Project Structure
+## Reproducing Paper Tables & Figures
+
+All 7 LaTeX/CSV tables (`t1`–`t7`) and 5 vector PDF figures (`fig1`–`fig5`) can be regenerated from the evaluation outputs:
+
+```bash
+uv run python eval/paper/make_all.py
+```
+
+See [eval/paper/README.md](eval/paper/README.md) for the full inventory of generated deliverables and source result files.
+
+---
+
+## Main Results (LoCoMo, Hit@10 %)
+
+| Method | Cat 1–4 | $\Delta$ vs Flat | Cat 5 | $\Delta$ vs Flat | All Hit@10 | MRR | Conv. wins |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Flat hybrid | 58.72 | -- | 64.80 | -- | 60.09 | 37.90 | -- |
+| BM25 only | 54.23 | −4.49 | 61.66 | −3.14 | 55.90 | 35.80 | 2/10 |
+| Dense only | 45.12 | −13.61 | 52.47 | −12.33 | 46.77 | 25.96 | 0/10 |
+| Recency | 1.69 | −57.03 | 1.79 | −63.00 | 1.72 | 0.96 | 0/10 |
+| Reranker, flat | 51.69 | −7.03 | 63.23 | −1.57 | 54.29 | 38.06 | 1/10 |
+| **Prefixed flat** | **71.29** | **+12.57** | **65.92** | **+1.12** | **70.08** | **45.28** | **10/10** |
+| Soft scoring ($w=0.1$) | 64.84 | +6.12 | 65.70 | +0.90 | 65.04 | 41.61 | 10/10 |
+| Soft scoring ($w=0.2$) | 68.68 | +9.96 | 65.70 | +0.90 | 68.01 | 44.59 | 10/10 |
+| Mixed routing ($\alpha=0.5$) | 72.27 | +13.54 | 65.70 | +0.90 | 70.79 | 45.51 | 10/10 |
+| Prefixed + soft ($w=0.1$) | 72.92 | +14.19 | 62.33 | −2.47 | 70.53 | 45.45 | 10/10 |
+| Hard routing (predicted) | 75.33 | +16.60 | 19.73 | −45.07 | 62.82 | 43.80 | 8/10 |
+| *Soft scoring, gold (upper bound)* | *65.17* | *+6.45* | *69.28* | *+4.48* | *66.09* | *42.69* | *10/10* |
+| *Hard filter, gold (upper bound)* | *77.54* | *+18.82* | *75.11* | *+10.31* | *76.99* | *54.85* | *10/10* |
+
+---
+
+## Repository Structure
 
 ```
 eidetic-memory/
-├── backend/
-│   ├── apps/api/          # FastAPI routes
-│   ├── services/          # llm · memory · retrieval · storage
-│   └── packages/config/   # Shared settings
-├── frontend/              # Next.js chat UI
-└── eval/                  # LoCoMo evaluation harness
-```
-
-**Dependency graph** (no circular deps):
-
-```
-config → storage → llm → retrieval → memory → api
+├── eval/
+│   ├── paper/             # Camera-ready table/figure generator (make_all.py, make_fig1.py)
+│   └── ...                # LoCoMo evaluation scripts
+├── backend/               # Core retrieval and memory services
+├── frontend/              # Web UI
+├── tools/                 # Release utilities
+├── pyproject.toml         # Python dependencies
+└── uv.lock                # Locked environment
 ```
 
 ---
 
-## Development
+## Citing
 
-```bash
-make check   # lint + 152 tests
-make run     # start API with hot reload
+If you find this code or analysis useful, please cite:
+
+```bibtex
+@misc{chauhan2026speaker,
+  title={Where Does Speaker Information Help Conversational Memory Retrieval? A Controlled Study on LoCoMo},
+  author={Chauhan, Sarthak},
+  year={2026},
+  url={https://github.com/CodeNinjaSarthak/eidetic-memory}
+}
 ```
 
 ---
 
 ## License
 
-[Apache License 2.0](LICENSE)
-
-
----
-
-## 📄 Reproducing Paper Tables & Figures
-
-All camera-ready tables (`t1`–`t7`) and figures (`fig1`–`fig5`) can be regenerated from the evaluation outputs using:
-
-```bash
-uv run python eval/paper/make_all.py
-```
-
-See [eval/paper/README.md](eval/paper/README.md) for the full list of generated deliverables and source files.
+This project is licensed under the [Apache License 2.0](LICENSE).
